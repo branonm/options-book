@@ -6,7 +6,7 @@
 //	snapshots/<id>/<acct>/{equity_positions,option_positions,portfolio,history,…}.json
 //	snapshots/<id>/<acct>/orders_pull/<page>.json
 //	snapshots/<id>/options/<instrument>/{quote,instrument}.json
-//	snapshots/<id>/{equity_quotes,option_quotes,expected,manifest}.json   PROVENANCE.md
+//	snapshots/<id>/{equity_quotes,option_quotes,accounts,expected,manifest}.json   PROVENANCE.md
 //	history/<acct>/orders.jsonl     history/expirations.json     history/bars/<name>.json
 //	reconcile/<id>/<acct>_realized_pnl.json
 //	config/accounts.json            every account: identity, source, default book, execution modes
@@ -36,6 +36,7 @@ const (
 	EquityPositions    = "equity_positions.json"
 	OptionPositions    = "option_positions.json"
 	Portfolio          = "portfolio.json"
+	Accounts           = "accounts.json" // snapshots/<id>/accounts.json: get_accounts, for what each account may do
 	EquityQuotes       = "equity_quotes.json"
 	OptionQuotes       = "option_quotes.json"
 	OptionOrdersAll    = "option_orders_all.json"

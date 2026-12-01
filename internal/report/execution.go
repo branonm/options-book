@@ -6,6 +6,7 @@ import (
 
 	"github.com/branonm/options-book/internal/broker"
 	"github.com/branonm/options-book/internal/config"
+	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/strategy/wheel"
 )
 
@@ -52,9 +53,25 @@ type Entry struct {
 
 const abilityNote = "not verified: get_accounts is not stored in a snapshot, so the option level and cash or margin that make this order possible were not checked. Confirm them in the account before entry."
 
+// ability says what the snapshot's get_accounts shows about the account, and
+// whether a single-leg order (every wheel ticket) is possible there. Only a
+// verified "no" removes the modes; an account the response does not list is
+// "not verified", never a pass or a refusal.
+func ability(a *config.Account, infos map[string]broker.AccountInfo) (string, bool) {
+	i, ok := infos[a.Last4]
+	if !ok {
+		return "not verified: get_accounts in this snapshot does not list the account ending " + a.Last4 + ". Confirm the option level and cash or margin in the account before entry.", true
+	}
+	desc := fmt.Sprintf("option level %d, %s account, %s", i.OptionLevel, i.Type, map[bool]string{true: "active", false: "not active"}[i.Active])
+	if !i.AllowsSingleLeg() {
+		return "NOT POSSIBLE: get_accounts in this snapshot shows " + desc + "; a covered call or cash-secured put needs an active account at option level 2 or above. No way to place this order is offered.", false
+	}
+	return "verified from get_accounts in this snapshot: " + desc + "; a single-leg option order is possible. Funds and buying power are not checked, and the account may have changed since the snapshot.", true
+}
+
 // BuildExecution lists the permitted modes for an accepted ticket. It is nil
 // for a rejected ticket or an account that is not in the book's config.
-func BuildExecution(cfg *config.Book, t *wheel.Ticket) *Execution {
+func BuildExecution(cfg *config.Book, t *wheel.Ticket, snap *snapshot.Snapshot) *Execution {
 	if !t.Accepted {
 		return nil
 	}
@@ -81,6 +98,13 @@ func BuildExecution(cfg *config.Book, t *wheel.Ticket) *Execution {
 		}{"closer (Rule 10)", o})
 	}
 	ex := &Execution{Ability: abilityNote}
+	if snap != nil && snap.AccountInfo != nil {
+		var ok bool
+		if ex.Ability, ok = ability(acct, snap.AccountInfo); !ok {
+			// An order the account cannot take offers no way to place it.
+			return ex
+		}
+	}
 	form, haveForm := broker.LookupEntryForm(acct.Source)
 	for _, m := range acct.Modes {
 		s := ModeSection{Mode: m}

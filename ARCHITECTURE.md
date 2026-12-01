@@ -328,6 +328,7 @@ snapshots/<id>/<acct>/history.json          prefix ref into the order log (lines
 snapshots/<id>/<acct>/orders_pull/*.json    the raw pull pages that produced it
 snapshots/<id>/<acct>/{equity,option}_positions.json, portfolio.json
 snapshots/<id>/{equity,option}_quotes.json
+snapshots/<id>/accounts.json                get_accounts, verbatim: what each account may do (optional; older snapshots lack it)
 snapshots/<id>/options/<instrument>/{quote,instrument}.json    for a ticket
 snapshots/<id>/expected.json                makes it an acceptance fixture (optional)
 snapshots/<id>/manifest.json                sha256 per raw input; written by `ob snapshot`
@@ -338,6 +339,12 @@ Order history is **not** copied into each snapshot: the snapshot points at a pre
 `history/<acct>/orders.jsonl` and `ReplayRef` rebuilds exactly the orders that snapshot
 saw, verifying the prefix hash. Older snapshots still carry a full `option_orders_all.json`
 from before the log existed; both load.
+
+`accounts.json` is what lets a ticket check the option level and account type: `fetch_snapshot`
+stores `get_accounts` into every new snapshot (the store role `accounts`), and the broker's optional
+`AccountDecoder` reads it. A snapshot without it, or a broker without a decoder, leaves the
+ticket's ability line "not verified"; only a verified "no" (inactive, or below option level 2)
+removes the ways to place an order.
 
 `ob history plan` says which pulls the next check-in needs. `add` **refuses** a pull
 that would miss a fill on an older order, leave a date gap, or stop mid-pages — those

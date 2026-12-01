@@ -19,6 +19,7 @@ import (
 	"github.com/branonm/options-book/internal/cred"
 	"github.com/branonm/options-book/internal/obmcp"
 	"github.com/branonm/options-book/internal/rhmcp"
+	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store"
 )
 
@@ -36,6 +37,12 @@ type fakeRH struct {
 const bbbCallID = "a0000000-0000-4000-8000-000000000021"
 
 var fakeNumbers = map[string]string{"roth": "700000001", "trad": "700000002"}
+
+// fakeGetAccounts is the get_accounts response the fake serves: the shape Robinhood returns,
+// with the invented numbers above (so the last four are 0001 and 0002).
+func fakeGetAccounts() (string, bool) {
+	return fmt.Sprintf(`{"data":{"accounts":[{"account_number":%q,"type":"limited_margin","option_level":"option_level_2","state":"active","deactivated":false},{"account_number":%q,"type":"cash","option_level":"option_level_2","state":"active","deactivated":false}]},"guide":"fake"}`, fakeNumbers["roth"], fakeNumbers["trad"]), false
+}
 
 func (f *fakeRH) acct(args map[string]any) string {
 	for name, n := range fakeNumbers {
@@ -60,7 +67,7 @@ func (f *fakeRH) body(tool string, args map[string]any) (string, bool) {
 	}
 	switch tool {
 	case "get_accounts":
-		return fmt.Sprintf(`{"data":{"accounts":[{"account_number":%q,"type":"ira_roth"},{"account_number":%q,"type":"ira_traditional"}]},"guide":"fake"}`, fakeNumbers["roth"], fakeNumbers["trad"]), false
+		return fakeGetAccounts()
 	case "get_option_orders":
 		a := f.acct(args)
 		switch {
@@ -240,6 +247,20 @@ func TestFetchSnapshotMatchesFileRun(t *testing.T) {
 	src, err := store.Open(ctx, db)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// get_accounts is stored verbatim as accounts.json, and a ticket can read it back.
+	wantAccts, _ := fakeGetAccounts()
+	if got, err := fs.ReadFile(src.FS, "snapshots/2026-02-13/"+layout.Accounts); err != nil || string(got) != wantAccts {
+		t.Errorf("accounts.json: %q, %v; want the get_accounts response", got, err)
+	}
+	loaded, err := snapshot.LoadAt(snapshot.At{FS: src.FS, Dir: "snapshots/2026-02-13"}, []string{"roth", "trad"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for last4, wantType := range map[string]string{"0001": "limited_margin", "0002": "cash"} {
+		if i, ok := loaded.AccountInfo[last4]; !ok || i.OptionLevel != 2 || !i.Active || i.Type != wantType {
+			t.Errorf("account ending %s: %+v, %v", last4, i, ok)
+		}
 	}
 	disk := os.DirFS("snapshots/2026-02-13")
 	n := 0

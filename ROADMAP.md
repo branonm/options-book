@@ -58,13 +58,6 @@ quantity (the `pending_buy_lag` check skips such positions), no minimum ticks, n
 100. Captured paper responses should replace the hand-written samples in
 `internal/broker/alpaca/testdata` once there is a paper account with real activity.
 
-## Ticket: verify what the account can do
-
-The execution section of a ticket says "not verified: get_accounts is not stored in a snapshot", so
-the option level and cash or margin that make an order possible are never checked
-(`internal/report/execution.go`). Fix: have `fetch_snapshot` store `get_accounts` (it already calls
-it) and have the ticket read it.
-
 ## Browser-entry checklist
 
 The Robinhood entry checklist lists the web form's fields in a fixed order that has not been

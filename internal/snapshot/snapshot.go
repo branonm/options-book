@@ -68,6 +68,10 @@ type Snapshot struct {
 	HasQuote     bool
 	QuoteTime    string                        // latest equity quote timestamp
 	OptionQuotes map[string]broker.OptionQuote // by instrument id, from option_quotes.json
+	// AccountInfo is what get_accounts said each account may do, by the last four
+	// characters of its number, from accounts.json. Nil when the snapshot has none
+	// (older snapshots, and brokers without an account decoder).
+	AccountInfo map[string]broker.AccountInfo
 	// Expirations are recorded expiration outcomes from the repo's history/expirations.json.
 	Expirations map[string]ledger.Expiration
 }
@@ -187,6 +191,20 @@ func LoadAt(at At, accounts []string) (*Snapshot, error) {
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, err
+	}
+
+	// What each account may do. Absent from older snapshots; a broker with no
+	// account decoder never has it.
+	if ad, ok := broker.LookupAccountDecoder(dec.Name()); ok {
+		switch infos, err := read(at, at.file(layout.Accounts), ad.Accounts); {
+		case err == nil:
+			s.AccountInfo = map[string]broker.AccountInfo{}
+			for _, i := range infos {
+				s.AccountInfo[i.Last4] = i
+			}
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, err
+		}
 	}
 	return s, nil
 }
