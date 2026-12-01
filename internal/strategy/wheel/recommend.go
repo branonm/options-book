@@ -53,7 +53,8 @@ type Recommendation struct {
 	Breakeven  decimal.Decimal  `json:"breakeven"`
 	Candidates []Candidate      `json:"candidates"` // by expiry, then strike
 	// Pick is the suggested write: the best candidate, in band before under it,
-	// then on the emptiest rung, then the nearer expiration. nil when nothing
+	// then on the emptiest rung, then the higher credit per day, then the nearer
+	// expiration. nil when nothing
 	// passed.
 	Pick *Candidate `json:"pick,omitempty"`
 	// Considered and Rejected count the contracts tried; Reasons tallies the
@@ -260,13 +261,20 @@ func reasonKind(t *Ticket) string {
 // contract at their expiry. A strike in band comes before one under it (Rule 9
 // allows the latter only when the Rule 11 floor forces it, and a floor that
 // forces it at one expiry says nothing about another); then the emptier rung
-// (Rule 1); then the nearer expiration.
+// (Rule 1); then the higher credit per day to expiration (Branon, 12/01); then
+// the nearer expiration. Credit per day is compared by cross-multiplying, so no
+// quotient is rounded.
 func betterPick(a, b *Candidate) bool {
 	if a.InBand != b.InBand {
 		return a.InBand
 	}
 	if a.Rung != b.Rung {
 		return a.Rung < b.Rung
+	}
+	// a.Credit/a.DTE vs b.Credit/b.DTE; a DTE is always positive here (a ticket
+	// with none is rejected).
+	if c := a.Credit.Mul(decimal.NewFromInt(int64(b.DTE))).Cmp(b.Credit.Mul(decimal.NewFromInt(int64(a.DTE)))); c != 0 {
+		return c > 0
 	}
 	return a.Expiry < b.Expiry
 }

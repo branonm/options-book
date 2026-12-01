@@ -142,7 +142,7 @@ func TestRecommendNoLots(t *testing.T) {
 // B11: the nearest expiry's only strike is under the band (the Rule 11 floor
 // forces it there), while a later expiry on an equally empty rung has a strike
 // in band. The pick is the in-band one, not the nearer, weaker one. When
-// nothing is in band the nearer expiry still wins.
+// nothing is in band the higher credit per day wins.
 func TestRecommendPicksInBandOverNearerUnderBand(t *testing.T) {
 	r := loadRules(t)
 	bk := ticketBook("AAA", 300, "60", "900", "54", "100000", "5000")
@@ -168,14 +168,40 @@ func TestRecommendPicksInBandOverNearerUnderBand(t *testing.T) {
 		t.Fatalf("pick = %+v, want 2027-01-15 $59 (in band)", rc.Pick)
 	}
 
-	// Nothing in band anywhere: the nearer expiry on the emptiest rung wins.
+	// Nothing in band anywhere: both are under it on equally empty rungs, so the
+	// higher credit per day wins (Branon, 12/01), here the 1/15 contract.
 	os[1] = option("AAA", "call", "59.0000", "2027-01-15", "1.10", "1.20", "0.15", 800, sessionQuote)
 	os[1].Instrument.ID, os[1].Quote.InstrumentID = "b", "b"
 	recs, err = bk.Recommend(r, RecommendRequest{Symbol: "AAA", Options: os})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := recs[0].Pick; p == nil || p.Expiry != "2026-12-18" {
-		t.Fatalf("pick = %+v, want 2026-12-18 when nothing is in band", p)
+	if p := recs[0].Pick; p == nil || p.Expiry != "2027-01-15" {
+		t.Fatalf("pick = %+v, want 2027-01-15 (more credit per day) when nothing is in band", p)
+	}
+}
+
+// The pick goes: in band, then the emptier rung, then more credit per day to
+// expiration (Branon, 12/01), then the nearer expiry. Credit per day is exact:
+// $90 over 30 days and $135 over 45 days are the same $3.00 a day.
+func TestBetterPickOrder(t *testing.T) {
+	cand := func(expiry string, dte int, credit string, rung int64, inBand bool) *Candidate {
+		return &Candidate{Ticket: &Ticket{Expiry: expiry, DTE: dte, Credit: d(credit)}, Rung: rung, InBand: inBand}
+	}
+	for _, c := range []struct {
+		name string
+		a, b *Candidate
+		want bool
+	}{
+		{"in band beats under the band", cand("2027-01-15", 45, "50", 3, true), cand("2026-12-31", 30, "90", 0, false), true},
+		{"emptier rung beats more credit a day", cand("2027-01-15", 45, "50", 0, true), cand("2026-12-31", 30, "90", 1, true), true},
+		{"more credit a day beats a nearer expiry", cand("2027-01-15", 45, "135.01", 0, true), cand("2026-12-31", 30, "90", 0, true), true},
+		{"less credit a day loses to a nearer expiry", cand("2027-01-15", 45, "134.99", 0, true), cand("2026-12-31", 30, "90", 0, true), false},
+		{"equal credit a day: the nearer expiry", cand("2026-12-31", 30, "90", 0, true), cand("2027-01-15", 45, "135", 0, true), true},
+		{"equal credit a day: the farther expiry loses", cand("2027-01-15", 45, "135", 0, true), cand("2026-12-31", 30, "90", 0, true), false},
+	} {
+		if got := betterPick(c.a, c.b); got != c.want {
+			t.Errorf("%s: betterPick = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
