@@ -245,7 +245,7 @@ func (a *Account) Check(r *rules.Rules, bk *Book) (fs []Finding, passed int) {
 	if !a.positionsKnown {
 		acct(Alert, "input_missing", "", "option positions", layout.OptionPositions, "absent", "position reconciliation skipped")
 	}
-	for _, w := range a.Ledger.Warnings {
+	for _, w := range a.Warnings() {
 		acct(Alert, "ledger_warning", "", "ledger", "", "", w)
 	}
 	for _, l := range a.Ledger.Legs {

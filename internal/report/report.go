@@ -102,12 +102,12 @@ func Ledger(w io.Writer, cfg *config.Book, at snapshot.At, asOf time.Time, only 
 	if err != nil {
 		return err
 	}
-	var out []*ledger.AccountLedger
+	var out []wheel.LedgerReport
 	for _, a := range bk.Accounts() {
 		if only == "" || a.Name == only {
-			out = append(out, a.Ledger)
+			out = append(out, a.LedgerReport())
 			if !asJSON {
-				printLedger(w, a.Label, day(asOf), a.Ledger)
+				printLedger(w, a.Label, day(asOf), a)
 				fmt.Fprintln(w)
 			}
 		}
@@ -210,7 +210,8 @@ func printCheckin(out io.Writer, asof string, r *rules.Rules, bk *wheel.Book, re
 	}
 }
 
-func printLedger(out io.Writer, label, asof string, l *ledger.AccountLedger) {
+func printLedger(out io.Writer, label, asof string, a *wheel.Account) {
+	l := a.Ledger
 	fmt.Fprintf(out, "# %s ledger as of %s\n\n", label, asof)
 	fmt.Fprintf(out, "Realized premium: %s over %d legs (%d profitable)\n", usd(l.Realized), l.RealizedLegs, l.ProfitableLegs)
 	fmt.Fprintf(out, "Open-leg credit:  %s\n", usd(l.OpenCredit))
@@ -219,7 +220,7 @@ func printLedger(out io.Writer, label, asof string, l *ledger.AccountLedger) {
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "BLOCK\tSHARES\tBASIS\tPREMIUM\tBREAKEVEN\tLEGS\tSINCE")
-	for _, b := range l.Blocks {
+	for _, b := range a.Blocks {
 		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%d\t%s\n", b.Symbol, b.Shares, usd(b.Basis), usd(b.Premium), usd(b.Breakeven), b.Legs, b.Since)
 	}
 	w.Flush()
@@ -248,9 +249,9 @@ func printLedger(out io.Writer, label, asof string, l *ledger.AccountLedger) {
 			fmt.Fprintf(out, "  %s  net %s (closed %s)\n", lg.Key, usd(lg.Net), lg.ClosedAt)
 		}
 	}
-	if len(l.Warnings) > 0 {
+	if ws := a.Warnings(); len(ws) > 0 {
 		fmt.Fprintln(out, "\nWarnings:")
-		for _, s := range l.Warnings {
+		for _, s := range ws {
 			fmt.Fprintln(out, "  -", s)
 		}
 	}

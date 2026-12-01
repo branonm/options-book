@@ -34,7 +34,7 @@ func fixture(sym string, shares int64, price, strike, fill string, qty int64, ex
 	credit := d(fill).Mul(decimal.NewFromInt(qty * 100))
 	leg := ledger.Leg{Key: ledger.ContractKey{Symbol: sym, Type: "call", Strike: strike, Expiry: expiry},
 		OptionID: "opt", End: ledger.EndOpen, OpenQty: qty, Qty: qty, Credit: credit, Net: credit, FillPerShare: d(fill)}
-	b := &Block{Block: ledger.Block{Symbol: sym, Shares: shares, Basis: d("50")}, Price: d(price), HasPrice: true}
+	b := &Block{BlockFigures: BlockFigures{Symbol: sym, Shares: shares, Basis: d("50")}, Price: d(price), HasPrice: true}
 	c := &ShortCall{Leg: leg, Strike: d(strike), Expiry: exp, Closers: closers, block: b}
 	b.Calls = []*ShortCall{c}
 	a := &Account{Name: "t", Pool: "p", Blocks: []*Block{b}, Ledger: &ledger.AccountLedger{}, openOrdersKnown: true}
@@ -196,7 +196,7 @@ func TestConcentrationCap(t *testing.T) {
 	r := loadRules(t)
 	bk, _, _ := fixture("AAA", 200, "50", "60", "1.85", 2, "2027-03-19")
 	a := bk.Pools[0].Accounts[0]
-	a.Blocks = append(a.Blocks, &Block{Block: ledger.Block{Symbol: "CCC", Shares: 100}, Price: d("40"), HasPrice: true})
+	a.Blocks = append(a.Blocks, &Block{BlockFigures: BlockFigures{Symbol: "CCC", Shares: 100}, Price: d("40"), HasPrice: true})
 	// AAA 10,000 of 14,000 = 71.4% → over the cap.
 	if fs, _ := bk.Pools[0].Check(r, bk); len(fs) != 1 || fs[0].Actual != "71.4%" {
 		t.Errorf("over cap: %v", fs)
@@ -246,7 +246,7 @@ func TestSeveralCaps(t *testing.T) {
 		rules.ConcentrationCap{Name: "ccc-alone", Symbols: []string{"CCC"}, MaxShare: d("0.90")})
 	bk, _, _ := fixture("AAA", 200, "50", "60", "1.85", 2, "2027-03-19")
 	a := bk.Pools[0].Accounts[0]
-	a.Blocks = append(a.Blocks, &Block{Block: ledger.Block{Symbol: "CCC", Shares: 100}, Price: d("40"), HasPrice: true})
+	a.Blocks = append(a.Blocks, &Block{BlockFigures: BlockFigures{Symbol: "CCC", Shares: 100}, Price: d("40"), HasPrice: true})
 	fs, passed := bk.Pools[0].Check(r, bk)
 	// AAA is 71.4%: over "group-a" (50%) and "aaa-alone" (10%); CCC 28.6% is under its 90%.
 	if len(fs) != 2 || passed != 1 {

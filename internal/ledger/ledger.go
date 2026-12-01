@@ -1,5 +1,8 @@
-// Package ledger turns raw order history and positions into the premium
-// ledger: legs, realized P&L, open legs, and per-block breakevens (Rule 11).
+// Package ledger turns raw order history into the premium ledger: legs (one per
+// contract, flat to flat), realized P&L and open legs. It is strategy-neutral:
+// an order may have several legs, each recorded against its own contract and
+// remembering the order it came from. Blocks, block premium and Rule 11
+// breakevens belong to the wheel (internal/strategy/wheel).
 // It is a pure function of its inputs.
 //
 // All money is shopspring decimal.Decimal. Compare with Equal/Cmp, never ==.
@@ -59,40 +62,39 @@ type Fill struct {
 	Qty      int64           `json:"qty"`
 	Cash     decimal.Decimal `json:"cash"` // +credit received, -debit paid
 	Tif      string          `json:"tif"`
+	// OrderLegs is how many legs the order had; set only when more than one,
+	// so a single-leg fill prints as it always has.
+	OrderLegs int `json:"order_legs,omitempty"`
 }
 
 // Leg is one position episode on a contract: from flat to flat (or still open).
 type Leg struct {
-	Account  string          `json:"account"`
-	Key      ContractKey     `json:"contract"`
-	OptionID string          `json:"option_id"`
-	Kind     string          `json:"kind"`
+	Account  string      `json:"account"`
+	Key      ContractKey `json:"contract"`
+	OptionID string      `json:"option_id"`
+	// Kind is the wheel's classification of a short single-leg episode. A long
+	// leg, or one opened by a multi-leg order, has no kind: the strategy that
+	// owns the order classifies it.
+	Kind string `json:"kind"`
+	// Long is set when the episode is a bought position (buy to open); the
+	// default is short (sell to open).
+	Long bool `json:"long,omitempty"`
+	// MultiLeg is set when any opening fill came from an order with more than one leg.
+	MultiLeg bool            `json:"multi_leg,omitempty"`
 	OpenedAt string          `json:"opened_at"`
 	ClosedAt string          `json:"closed_at,omitempty"`
 	End      string          `json:"end"`
 	Qty      int64           `json:"qty"` // max contracts open during the episode
 	OpenQty  int64           `json:"open_qty"`
-	Credit   decimal.Decimal `json:"credit"`
-	Debit    decimal.Decimal `json:"debit"`
+	Credit   decimal.Decimal `json:"credit"` // cash received: premium sold, or proceeds of selling a long to close
+	Debit    decimal.Decimal `json:"debit"`  // cash paid: premium bought back, or the cost of a long
 	Net      decimal.Decimal `json:"net"`
-	// FillPerShare is the blended opening credit per share:
-	// total opening credit / (contracts opened × 100).
+	// FillPerShare is the blended opening price per share: the cash of the
+	// opening fills (credit for a short, cost for a long) / (contracts opened × 100).
 	FillPerShare decimal.Decimal `json:"fill_per_share"`
 	Fills        []Fill          `json:"fills"`
 	PreCampaign  bool            `json:"pre_campaign"`
 	Note         string          `json:"note,omitempty"`
-}
-
-// Block is the (account, symbol) share holding the wheel writes against.
-type Block struct {
-	Account   string          `json:"account"`
-	Symbol    string          `json:"symbol"`
-	Shares    int64           `json:"shares"`
-	Basis     decimal.Decimal `json:"basis_per_share"`
-	Premium   decimal.Decimal `json:"premium"` // net premium on the block, including open legs' credit
-	Breakeven decimal.Decimal `json:"breakeven"`
-	Legs      int             `json:"legs"`
-	Since     string          `json:"premium_since"`
 }
 
 // AccountLedger is the ledger for one account.
@@ -108,58 +110,47 @@ type AccountLedger struct {
 	// books it into the share sale, not option P&L; reconciliation needs it.
 	AssignedCallPremium decimal.Decimal `json:"assigned_call_premium"`
 	Legs                []Leg           `json:"legs"`
-	Blocks              []Block         `json:"blocks"`
 	Warnings            []string        `json:"warnings,omitempty"`
 }
 
 // Input is everything one account's ledger is a function of.
 type Input struct {
 	Account       string
-	AsOf          string            // YYYY-MM-DD; contracts expiring before this date are treated as ended
-	CampaignStart string            // legs opened before this are excluded from totals
-	BlockStarts   map[string]string // symbol -> date; premium counted from this date (default CampaignStart)
+	AsOf          string // YYYY-MM-DD; contracts expiring before this date are treated as ended
+	CampaignStart string // legs opened before this are excluded from totals
 	Orders        []broker.Order
-	Equity        []broker.EquityPosition
+	// HeldShares is the whole shares held per symbol. The wheel's Kind
+	// classification uses it to tell an acquisition put that expired without
+	// a recorded outcome from an income put. Optional.
+	HeldShares map[string]int64
 	// Expirations records how contracts that ran through expiration finished,
 	// keyed by ContractKey.String(). Optional; unresolved legs are flagged.
 	Expirations map[string]Expiration
+}
+
+// legFill is one leg of one order: the contract it touches, which way, and its fill.
+type legFill struct {
+	key  ContractKey
+	long bool
+	fill Fill
 }
 
 // Build computes the ledger.
 func Build(in Input) (*AccountLedger, error) {
 	out := &AccountLedger{Account: in.Account}
 
-	fills := map[ContractKey][]Fill{}
+	fills := map[ContractKey][]legFill{}
 	for _, o := range in.Orders {
 		if o.State != broker.StateFilled {
 			continue
 		}
-		if len(o.Legs) != 1 {
-			return nil, fmt.Errorf("order %s (%s): %d legs; multi-leg orders are not handled by the wheel ledger", o.ID, o.Symbol, len(o.Legs))
-		}
-		f, key, err := fillFromOrder(o, o.Legs[0])
+		lfs, err := fillsFromOrder(o)
 		if err != nil {
 			return nil, err
 		}
-		fills[key] = append(fills[key], f)
-	}
-
-	held := map[string]int64{}
-	basis := map[string]decimal.Decimal{}
-	for _, p := range in.Equity {
-		if p.Side != "" && p.Side != broker.Long {
-			return nil, fmt.Errorf("equity %s: unsupported position type %q", p.Symbol, p.Side)
+		for _, lf := range lfs {
+			fills[lf.key] = append(fills[lf.key], lf)
 		}
-		q, err := parse(p.Quantity.Text)
-		if err != nil || !q.IsInteger() {
-			return nil, fmt.Errorf("equity %s: quantity %q is not whole shares", p.Symbol, p.Quantity.Text)
-		}
-		b, err := parse(p.AverageCost.Text)
-		if err != nil {
-			return nil, fmt.Errorf("equity %s: %w", p.Symbol, err)
-		}
-		held[p.Symbol] = q.IntPart()
-		basis[p.Symbol] = b
 	}
 
 	keys := make([]ContractKey, 0, len(fills))
@@ -171,20 +162,25 @@ func Build(in Input) (*AccountLedger, error) {
 	for _, k := range keys {
 		fs := fills[k]
 		sort.SliceStable(fs, func(i, j int) bool {
-			if fs[i].Time != fs[j].Time {
-				return fs[i].Time < fs[j].Time
+			if fs[i].fill.Time != fs[j].fill.Time {
+				return fs[i].fill.Time < fs[j].fill.Time
 			}
-			return fs[i].Effect == "open" && fs[j].Effect == "close" // opens first on ties
+			return fs[i].fill.Effect == "open" && fs[j].fill.Effect == "close" // opens first on ties
 		})
 		var cur *Leg
-		for _, f := range fs {
+		for _, lf := range fs {
+			f := lf.fill
+			if cur != nil && cur.Long != lf.long {
+				return nil, fmt.Errorf("%s: order %s is %s but the position open on this contract is %s", k, f.OrderID, side(lf.long), side(cur.Long))
+			}
 			switch f.Effect {
 			case "open":
 				if cur == nil {
-					cur = &Leg{Account: in.Account, Key: k, OptionID: f.OptionID, OpenedAt: f.Time[:10]}
+					cur = &Leg{Account: in.Account, Key: k, OptionID: f.OptionID, OpenedAt: f.Time[:10], Long: lf.long}
 				}
 				cur.OpenQty += f.Qty
-				cur.Credit = cur.Credit.Add(f.Cash)
+				cur.addCash(f.Cash)
+				cur.MultiLeg = cur.MultiLeg || f.OrderLegs > 1
 				if cur.OpenQty > cur.Qty {
 					cur.Qty = cur.OpenQty
 				}
@@ -193,7 +189,7 @@ func Build(in Input) (*AccountLedger, error) {
 					return nil, fmt.Errorf("%s: closing order %s buys %d contracts but only %d are open", k, f.OrderID, f.Qty, openQty(cur))
 				}
 				cur.OpenQty -= f.Qty
-				cur.Debit = cur.Debit.Sub(f.Cash)
+				cur.addCash(f.Cash)
 			}
 			cur.Fills = append(cur.Fills, f)
 			if cur.OpenQty == 0 {
@@ -219,17 +215,20 @@ func Build(in Input) (*AccountLedger, error) {
 		l := &out.Legs[i]
 		l.Net = l.Credit.Sub(l.Debit)
 		l.PreCampaign = l.OpenedAt < in.CampaignStart
-		opened := int64(0)
+		opened, openCash := int64(0), decimal.Zero
 		for _, f := range l.Fills {
 			if f.Effect == "open" {
 				opened += f.Qty
+				openCash = openCash.Add(f.Cash.Abs())
 			}
 		}
-		l.FillPerShare = l.Credit.DivRound(decimal.NewFromInt(opened*100), DivPlaces)
+		l.FillPerShare = openCash.DivRound(decimal.NewFromInt(opened*100), DivPlaces)
 		if l.End == EndExpired {
 			resolveExpiration(l, in.Expirations)
 		}
 		switch {
+		case l.Long || l.MultiLeg:
+			// Not a wheel leg: the strategy that owns the order classifies it.
 		case l.Key.Type == "call":
 			l.Kind = KindCoveredCall
 		case l.End == EndAssigned:
@@ -237,7 +236,7 @@ func Build(in Input) (*AccountLedger, error) {
 			// average cost, so it is basis, not premium (Rule 4a). This is
 			// fixed at expiry and does not depend on what is held later.
 			l.Kind = KindAcquisitionPut
-		case l.End == EndExpired && held[l.Key.Symbol] > 0:
+		case l.End == EndExpired && in.HeldShares[l.Key.Symbol] > 0:
 			// Outcome not recorded yet: provisional guess, flagged below.
 			l.Kind = KindAcquisitionPut
 		default:
@@ -264,45 +263,39 @@ func Build(in Input) (*AccountLedger, error) {
 			}
 		}
 		if l.End == EndExpired {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("%s: expiration outcome not recorded; provisionally counted as %s. Record it with `ob expirations`", l.Key, l.Kind))
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s: expiration outcome not recorded; provisionally counted as %s. Record it with `ob expirations`", l.Key, kindWord(l.Kind)))
 		}
 		if l.Key.Type == "call" && l.End == EndAssigned {
 			out.AssignedCallPremium = out.AssignedCallPremium.Add(l.Net)
 		}
 	}
 
-	// Blocks.
-	syms := make([]string, 0, len(held))
-	for s := range held {
-		syms = append(syms, s)
-	}
-	sort.Strings(syms)
-	for _, s := range syms {
-		since := in.CampaignStart
-		if d, ok := in.BlockStarts[s]; ok {
-			since = d
-		} else if r, warn := callAwayReset(out.Legs, s); warn != "" {
-			out.Warnings = append(out.Warnings, warn)
-		} else if r > since {
-			// The shares were called away; premium before that belongs to the
-			// old block, not this one.
-			since = r
-		}
-		b := Block{Account: in.Account, Symbol: s, Shares: held[s], Basis: basis[s], Since: since}
-		for _, l := range out.Legs {
-			if l.Key.Symbol != s || l.Kind == KindAcquisitionPut || l.PreCampaign || l.OpenedAt < since {
-				continue
-			}
-			b.Premium = b.Premium.Add(l.Net) // open legs: credit minus any partial buy-backs
-			b.Legs++
-		}
-		// Rule 11: breakeven = (shares × basis − premium) ÷ shares
-		shares := decimal.NewFromInt(b.Shares)
-		b.Breakeven = shares.Mul(b.Basis).Sub(b.Premium).DivRound(shares, DivPlaces)
-		out.Blocks = append(out.Blocks, b)
-	}
-
 	return out, nil
+}
+
+// addCash books one fill's cash on the leg: money in is credit, money out is debit.
+// A short leg opens with credit and closes with debit; a long leg the other way round.
+func (l *Leg) addCash(cash decimal.Decimal) {
+	if cash.IsNegative() {
+		l.Debit = l.Debit.Sub(cash)
+	} else {
+		l.Credit = l.Credit.Add(cash)
+	}
+}
+
+func side(long bool) string {
+	if long {
+		return "long"
+	}
+	return "short"
+}
+
+// kindWord names a leg's kind in a warning; a leg with no kind is a plain "leg".
+func kindWord(k string) string {
+	if k == "" {
+		return "a leg with no wheel kind"
+	}
+	return k
 }
 
 func openQty(l *Leg) int64 {
@@ -328,60 +321,106 @@ func wholeCents(d decimal.Decimal) error {
 	return nil
 }
 
-func fillFromOrder(o broker.Order, leg broker.Leg) (Fill, ContractKey, error) {
-	strike, err := parse(leg.Strike.Text)
-	if err != nil {
-		return Fill{}, ContractKey{}, fmt.Errorf("order %s: strike: %w", o.ID, err)
-	}
-	key := ContractKey{Symbol: o.Symbol, Type: leg.Right, Strike: strike.String(), Expiry: leg.Expiry}
+// fillsFromOrder turns one filled order into a fill per leg, each against its
+// own contract. A leg is one of four moves: sell to open or buy to close (a
+// short position), buy to open or sell to close (a long one).
+//
+// Cash comes from the executions, price × quantity × multiplier, whole cents
+// per leg. The executions must agree with the order's own processed totals:
+// for a single-leg order exactly; for a multi-leg order the magnitude of the
+// legs' net cash against processed_premium (the order does not say which way
+// the net went, so the sign is not checked) and each leg's quantity against
+// processed_quantity × its ratio.
+func fillsFromOrder(o broker.Order) ([]legFill, error) {
 	mult, err := parse(o.Multiplier.Text)
 	if err != nil {
-		return Fill{}, key, fmt.Errorf("order %s: multiplier: %w", o.ID, err)
+		return nil, fmt.Errorf("order %s: multiplier: %w", o.ID, err)
 	}
-	var effect string
-	var sign decimal.Decimal
-	switch {
-	case leg.Side == broker.Sell && leg.Effect == broker.Open:
-		effect, sign = "open", decimal.NewFromInt(1)
-	case leg.Side == broker.Buy && leg.Effect == broker.Close:
-		effect, sign = "close", decimal.NewFromInt(-1)
-	default:
-		return Fill{}, key, fmt.Errorf("order %s (%s): %s-to-%s is not a short-premium wheel leg", o.ID, key, leg.Side, leg.Effect)
-	}
-	if len(leg.Executions) == 0 {
-		return Fill{}, key, fmt.Errorf("order %s (%s): filled but has no executions", o.ID, key)
-	}
-	total, qty := decimal.Zero, decimal.Zero
-	first := leg.Executions[0].Time
-	for _, e := range leg.Executions {
-		p, err := parse(e.Price.Text)
+	pq, pqErr := parse(o.FilledQuantity.Text)
+	var out []legFill
+	net := decimal.Zero
+	for _, leg := range o.Legs {
+		strike, err := parse(leg.Strike.Text)
 		if err != nil {
-			return Fill{}, key, fmt.Errorf("order %s: execution price: %w", o.ID, err)
+			return nil, fmt.Errorf("order %s: strike: %w", o.ID, err)
 		}
-		q, err := parse(e.Quantity.Text)
+		key := ContractKey{Symbol: o.Symbol, Type: leg.Right, Strike: strike.String(), Expiry: leg.Expiry}
+		var effect string
+		var long bool
+		var sign decimal.Decimal
+		switch {
+		case leg.Side == broker.Sell && leg.Effect == broker.Open:
+			effect, sign = "open", decimal.NewFromInt(1)
+		case leg.Side == broker.Buy && leg.Effect == broker.Close:
+			effect, sign = "close", decimal.NewFromInt(-1)
+		case leg.Side == broker.Buy && leg.Effect == broker.Open:
+			effect, long, sign = "open", true, decimal.NewFromInt(-1)
+		case leg.Side == broker.Sell && leg.Effect == broker.Close:
+			effect, long, sign = "close", true, decimal.NewFromInt(1)
+		default:
+			return nil, fmt.Errorf("order %s (%s): %s-to-%s is not an option leg", o.ID, key, leg.Side, leg.Effect)
+		}
+		if len(leg.Executions) == 0 {
+			return nil, fmt.Errorf("order %s (%s): filled but has no executions", o.ID, key)
+		}
+		total, qty := decimal.Zero, decimal.Zero
+		first := leg.Executions[0].Time
+		for _, e := range leg.Executions {
+			p, err := parse(e.Price.Text)
+			if err != nil {
+				return nil, fmt.Errorf("order %s: execution price: %w", o.ID, err)
+			}
+			q, err := parse(e.Quantity.Text)
+			if err != nil {
+				return nil, fmt.Errorf("order %s: execution qty: %w", o.ID, err)
+			}
+			total = total.Add(p.Mul(q).Mul(mult))
+			qty = qty.Add(q)
+			if e.Time < first {
+				first = e.Time
+			}
+		}
+		if err := wholeCents(total); err != nil {
+			return nil, fmt.Errorf("order %s (%s): executions total %w", o.ID, key, err)
+		}
+		if len(o.Legs) == 1 {
+			// The executions must agree with the order's own processed totals.
+			pp, err := parse(o.Premium.Text)
+			if err != nil {
+				return nil, fmt.Errorf("order %s (%s): processed_premium: %w", o.ID, key, err)
+			}
+			if !pp.Equal(total) {
+				return nil, fmt.Errorf("order %s (%s): executions sum to $%s but processed_premium is $%s", o.ID, key, total.StringFixed(2), pp.StringFixed(2))
+			}
+			if pqErr != nil || !pq.Equal(qty) || !qty.IsInteger() {
+				return nil, fmt.Errorf("order %s (%s): executed quantity %s does not match processed_quantity %s", o.ID, key, qty, o.FilledQuantity.Text)
+			}
+		} else {
+			ratio := int64(leg.Ratio)
+			if ratio == 0 {
+				ratio = 1
+			}
+			if pqErr != nil || !qty.IsInteger() || !qty.Equal(pq.Mul(decimal.NewFromInt(ratio))) {
+				return nil, fmt.Errorf("order %s (%s): executed quantity %s does not match processed_quantity %s × ratio %d", o.ID, key, qty, o.FilledQuantity.Text, ratio)
+			}
+		}
+		net = net.Add(sign.Mul(total))
+		out = append(out, legFill{key: key, long: long, fill: Fill{OrderID: o.ID, OptionID: leg.InstrumentID, Time: first, Effect: effect, Qty: qty.IntPart(), Cash: sign.Mul(total), Tif: o.TimeInForce}})
+	}
+	if len(o.Legs) == 0 {
+		return nil, fmt.Errorf("order %s (%s): filled but has no legs", o.ID, o.Symbol)
+	}
+	if len(o.Legs) > 1 {
+		pp, err := parse(o.Premium.Text)
 		if err != nil {
-			return Fill{}, key, fmt.Errorf("order %s: execution qty: %w", o.ID, err)
+			return nil, fmt.Errorf("order %s (%s): processed_premium: %w", o.ID, o.Symbol, err)
 		}
-		total = total.Add(p.Mul(q).Mul(mult))
-		qty = qty.Add(q)
-		if e.Time < first {
-			first = e.Time
+		if !pp.Equal(net.Abs()) {
+			return nil, fmt.Errorf("order %s (%s): legs net $%s but processed_premium is $%s", o.ID, o.Symbol, net.Abs().StringFixed(2), pp.StringFixed(2))
+		}
+		for i := range out {
+			out[i].fill.OrderLegs = len(o.Legs)
 		}
 	}
-	if err := wholeCents(total); err != nil {
-		return Fill{}, key, fmt.Errorf("order %s (%s): executions total %w", o.ID, key, err)
-	}
-	// The executions must agree with the order's own processed totals.
-	pp, err := parse(o.Premium.Text)
-	if err != nil {
-		return Fill{}, key, fmt.Errorf("order %s (%s): processed_premium: %w", o.ID, key, err)
-	}
-	if !pp.Equal(total) {
-		return Fill{}, key, fmt.Errorf("order %s (%s): executions sum to $%s but processed_premium is $%s", o.ID, key, total.StringFixed(2), pp.StringFixed(2))
-	}
-	pq, err := parse(o.FilledQuantity.Text)
-	if err != nil || !pq.Equal(qty) || !qty.IsInteger() {
-		return Fill{}, key, fmt.Errorf("order %s (%s): executed quantity %s does not match processed_quantity %s", o.ID, key, qty, o.FilledQuantity.Text)
-	}
-	return Fill{OrderID: o.ID, OptionID: leg.InstrumentID, Time: first, Effect: effect, Qty: qty.IntPart(), Cash: sign.Mul(total), Tif: o.TimeInForce}, key, nil
+	return out, nil
 }

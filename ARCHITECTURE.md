@@ -75,7 +75,7 @@ cmd/ob, cmd/agent-tools                 wiring, flags, output, exit codes
   render   diff   reconcile   risk       on top of the model
   store                                  the append-only store (Cloud SQL), importer, Source, export/verify (above snapshot)
     book                                 domain model + every check
-      ledger                             pure math: orders → legs, blocks, breakevens
+      ledger                             pure math: orders (any number of legs) → legs, realized P&L
         snapshot   history                loading, sealing, replay
           rh   config   rules   format   decode, config, rule numbers, display
             alpaca                        (independent: paper broker + its MCP tools)
@@ -91,7 +91,7 @@ cmd/ob, cmd/agent-tools                 wiring, flags, output, exit codes
 | `internal/config` | `config/accounts.json` (every account: identity, source, default book, execution modes) joined with `books/<book>/book.json` (strategy, campaign start, the accounts the book covers with their pools, expected symbols and block starts) into one `Book`. Unknown fields, a full account number and an account the book doesn't own are refused |
 | `internal/rules` | A book's `books/<book>/rules.json`, validated on load. `RoundToTick`, `Tick`, `RequiredClearance`, `IsMetal` |
 | `internal/format` | The **only** place a figure is rounded for display: `USD`, `Price`, `Pct`, `Signed` |
-| `internal/ledger` | Orders → `Leg`s, realized P&L, blended fills, `Block` premium and Rule 11 breakevens. Plus `expirations.go`: how a contract that ran through expiry ended |
+| `internal/ledger` | Orders → `Leg`s (one per contract, flat to flat; an order may have several legs, each against its own contract, long or short, with the order it came from), realized P&L, blended fills. Strategy-neutral: no blocks. Plus `expirations.go`: how a contract that ran through expiry ended |
 | `internal/snapshot` | Loads a `snapshots/<id>/` folder; `Check` lists what's missing with the exact call to fix it; `WriteManifest` seals it; `ParseID` is the one parser of snapshot ids; `ReplayRef` rebuilds orders from the log |
 | `internal/history` | The append-only order-version log, incremental pulls, exact prefix replay |
 | `internal/report` | The output of `ledger`, `checkin`, `ticket`, `recommend`, `book`, `diff`, `reconcile`, `db list`, `db show`: functions over a `snapshot.At` writing to an `io.Writer`. The CLI and `ob-mcp` both call them, which is what makes a tool byte-identical to the CLI (`recommend` has no CLI twin: it pulls a live chain, so only `ob-mcp` calls it) |
@@ -101,7 +101,7 @@ cmd/ob, cmd/agent-tools                 wiring, flags, output, exit codes
 | `internal/gauth` | Google sign-in for `ob-mcp`: protected-resource metadata, the token + allowed-account check, source logged never gated (B6). Copied from the phase 1 spike |
 | `internal/store` | The store's collections behind a create-only `DB` with two backends: `Postgres` (`postgres.go`, one `doc` table from `postgres_schema.sql`; `NewCloudSQL` reaches Cloud SQL through the Go connector with IAM sign-in, no password) and `Mem` for tests. Cloud SQL is the only store, and the code's and Terraform's default. `ImportRepo` from today's files; `Open` reads the store back as the repo layout (an `fs.FS` Source) and refuses it on any hash, chain or seal mismatch; `Export` / `ImportExport` / `Verify`. `storetest.Sources` gives tests every source |
 | `internal/notes` | The owner's working notes (`PLAN.md`, `BUGS.md`, design docs) in a private, versioned bucket (`NOTES_BUCKET`), standard library only. A `Store` (`List`, `Read`, `Write`) with an in-memory twin for tests and a Cloud Storage JSON API client. **Every write is guarded by the generation the caller read** (`ifGenerationMatch`; 0 creates), so a stale edit is a `*ConflictError` instead of an overwrite, and the versioned bucket keeps every earlier generation. `Change` applies one of three edits (replace all, append, or replace the one place `old` occurs) to the note as read and writes it back against the same generation. **There is no delete path** at any layer, and no note is larger than 1 MiB. `obmcp`'s `notes_list`, `notes_read` and `notes_write` are the only way a Claude session reaches it, and they exist only when `NOTES_BUCKET` is set; an unusable bucket is logged and reported by the tools, never fatal to the server |
-| `internal/strategy/wheel` | The domain model — `Book → Pool → Account → Block → ShortCall/ShortPut → Closer` — and `Check` on each. Also `Ticket` (proposals) |
+| `internal/strategy/wheel` | The domain model — `Book → Pool → Account → Block → ShortCall/ShortPut → Closer` — and `Check` on each. Also `Ticket` (proposals), and `blocks.go`: block premium, Rule 11 breakevens and the call-away reset, built from the ledger's legs, plus the wheel's refusal of any order that is not a single-leg short-premium move (`CheckOrders`) |
 | `internal/render` | Markdown wheel-book tables, golden-tested, spliced between `BEGIN/END GENERATED` markers |
 | `internal/diff` | What changed between two snapshots |
 | `internal/reconcile` | Ledger realized vs Robinhood's own realized option P&L |
@@ -122,7 +122,7 @@ Get these right and the code reads easily; get them wrong and the figures are wr
   order is **unresolved** until `ob expirations` records the underlying's close for that
   date; resolved it becomes assigned (call: close > strike) or expired worthless. An
   unresolved leg is a check-in defect (`expiration_unresolved`), never a guess.
-- **Block** — `(account, symbol)`: the share holding the wheel writes calls against.
+- **Block** — `(account, symbol)`: the share holding the wheel writes calls against (the wheel's, built in `strategy/wheel/blocks.go`, not the ledger's).
   Premium is the net premium of all non-acquisition legs on the symbol since the block
   started, **including open legs' credit**. After a full call-away the block restarts the
   day after that expiry.
@@ -145,8 +145,10 @@ Breaking one of these is how a wrong number reaches a document.
    places. Round for display only, only in `internal/format`.
 3. **Cash comes from executions**, `price × qty × multiplier`, and is cross-checked against
    the order's `processed_premium`. A mismatch is an error.
-4. **Only single-leg sell-to-open / buy-to-close orders are accepted.** Anything else is an
-   error rather than a guess — that is why the taxable spreads are out of scope.
+4. **The wheel accepts only single-leg sell-to-open / buy-to-close orders** (`wheel.CheckOrders`); anything else is
+   an error rather than a guess. The ledger itself takes any filled order, one leg or several, long or
+   short, and a multi-leg order's legs must net to its processed premium in magnitude (the sign is
+   not checked; there is no live multi-leg sample yet).
 5. **`history/<acct>/orders.jsonl` is append-only.** Never edit, reorder or rewrite a line.
    A snapshot references a prefix of it by line count plus sha256; rewriting history makes
    every snapshot that points at it fail to load, which is the intended behaviour.
@@ -423,7 +425,7 @@ adapter. What is still to do (`PLAN.md` item 6, authoritative in
   `cannot_verify`.
 - **Strategies are plug-ins** under `internal/strategy/<id>` (`ParseRules`, `Check`,
   `Render` over a `BookView`). The old `internal/book` is now `strategy/wheel` (3c); block
-  premium and breakevens move with it, leaving `ledger` with legs and realized premium.
+  premium and breakevens moved there in step 5a, leaving `ledger` with legs and realized premium.
 - **Books** (`books/<book>/`) pick a strategy and its rules config; **accounts**
   (`config/accounts.json`) hold the data, with claims deciding which book owns what.
 

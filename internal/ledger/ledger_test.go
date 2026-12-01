@@ -40,9 +40,17 @@ func eq(sym, qty, avg string) broker.EquityPosition {
 	return broker.EquityPosition{Symbol: sym, Quantity: broker.N(qty), AverageCost: broker.N(avg), Side: "long"}
 }
 
+func held(equity []broker.EquityPosition) map[string]int64 {
+	m := map[string]int64{}
+	for _, p := range equity {
+		m[p.Symbol] = d(p.Quantity.Text).IntPart()
+	}
+	return m
+}
+
 func build(t *testing.T, orders []broker.Order, equity []broker.EquityPosition) *AccountLedger {
 	t.Helper()
-	l, err := Build(Input{Account: "t", AsOf: "2026-11-04", CampaignStart: campaign, Orders: orders, Equity: equity})
+	l, err := Build(Input{Account: "t", AsOf: "2026-11-04", CampaignStart: campaign, Orders: orders, HeldShares: held(equity)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,9 +83,8 @@ func TestBreakevenIncludesOpenLegAndBlendsFills(t *testing.T) {
 			want(t, "blended fill", lg.FillPerShare, "1.20") // 360 ÷ 300
 		}
 	}
-	b := l.Blocks[0]
-	want(t, "block premium", b.Premium, "540") // 180 + 360
-	want(t, "breakeven", b.Breakeven, "58.20") // (300 × 60 − 540) ÷ 300
+	// The block premium and breakeven for this book are the wheel's: see
+	// strategy/wheel/blocks_test.go.
 }
 
 func TestAcquisitionPutGoesToBasisNotPremium(t *testing.T) {
@@ -86,7 +93,6 @@ func TestAcquisitionPutGoesToBasisNotPremium(t *testing.T) {
 	}, []broker.EquityPosition{eq("BBB", "100", "68.90")})
 	want(t, "basis credit", l.BasisCredit, "110")
 	want(t, "realized", l.Realized, "0")
-	want(t, "block premium", l.Blocks[0].Premium, "0")
 	if l.RealizedLegs != 0 {
 		t.Fatalf("acquisition put counted as a realized leg")
 	}
@@ -153,9 +159,6 @@ func TestRejectsInconsistentOrders(t *testing.T) {
 	) == nil {
 		t.Error("expected error when a close buys more contracts than are open")
 	}
-	if run(order("l", "HHH", "buy", "open", "call", "600.0000", "2026-12-18", "2026-10-26T15:00:00Z", "1.00:1")) == nil {
-		t.Error("expected error on a buy-to-open leg")
-	}
 }
 
 func TestStrikeKeyNormalized(t *testing.T) {
@@ -197,7 +200,7 @@ func expMap(t *testing.T, recs ...[3]string) map[string]Expiration { // contract
 
 func buildX(t *testing.T, asOf string, orders []broker.Order, equity []broker.EquityPosition, exps map[string]Expiration) *AccountLedger {
 	t.Helper()
-	l, err := Build(Input{Account: "t", AsOf: asOf, CampaignStart: campaign, Orders: orders, Equity: equity, Expirations: exps})
+	l, err := Build(Input{Account: "t", AsOf: asOf, CampaignStart: campaign, Orders: orders, HeldShares: held(equity), Expirations: exps})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,39 +240,6 @@ func TestWorthlessPutIsPremium(t *testing.T) {
 	}
 }
 
-// A re-bought symbol starts a fresh block after a full call-away.
-func TestRebuyAfterCallAwayStartsFreshBlock(t *testing.T) {
-	orders := []broker.Order{
-		order("a", "DDD", "sell", "open", "call", "67.0000", "2026-10-16", "2026-09-16T15:00:00Z", "1.20:3"),
-		order("b", "DDD", "buy", "close", "call", "67.0000", "2026-10-16", "2026-09-16T18:00:00Z", "0.60:3"),
-		order("c", "DDD", "sell", "open", "call", "64.0000", "2026-10-23", "2026-09-30T15:00:00Z", "0.80:3"),
-		// Re-bought after the 10/23 call-away, then covered again.
-		order("d", "DDD", "sell", "open", "call", "66.0000", "2026-11-20", "2026-11-02T15:00:00Z", "1.00:1"),
-	}
-	exps := expMap(t, [3]string{"DDD64c", "69.50"})
-	l := buildX(t, "2026-11-04", orders, []broker.EquityPosition{eq("DDD", "100", "65.00")}, exps)
-	b := l.Blocks[0]
-	want(t, "fresh block premium", b.Premium, "100")
-	if b.Since != "2026-10-24" || b.Legs != 1 {
-		t.Errorf("block since %s with %d legs, want 2026-10-24 and 1", b.Since, b.Legs)
-	}
-	want(t, "breakeven", b.Breakeven, "64.00") // 65.00 − 1.00
-	// The old block's premium is still realized; it just isn't this block's.
-	want(t, "realized", l.Realized, "420") // 180 + 240
-}
-
-func TestPartialCallAwayWarnsAndKeepsPremium(t *testing.T) {
-	orders := []broker.Order{
-		order("c", "DDD", "sell", "open", "call", "64.0000", "2026-10-23", "2026-09-30T15:00:00Z", "0.80:1"),
-		order("e", "DDD", "sell", "open", "call", "66.0000", "2026-11-20", "2026-10-01T15:00:00Z", "1.00:1"),
-	}
-	l := buildX(t, "2026-11-04", orders, []broker.EquityPosition{eq("DDD", "100", "65.00")}, expMap(t, [3]string{"DDD64c", "69.50"}))
-	if len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "partial call-away") {
-		t.Fatalf("warnings: %v", l.Warnings)
-	}
-	want(t, "block premium not reset", l.Blocks[0].Premium, "180") // 80 + 100
-}
-
 func TestLoadExpirationsRejectsBadRecords(t *testing.T) {
 	dir := t.TempDir()
 	write := func(body string) string {
@@ -292,5 +262,140 @@ func TestLoadExpirationsRejectsBadRecords(t *testing.T) {
 	}
 	if m, err := LoadExpirations(filepath.Join(dir, "missing.json")); err != nil || len(m) != 0 {
 		t.Errorf("missing file should be empty: %v", err)
+	}
+}
+
+// multi builds a filled multi-leg order from legs, each "side:effect:right:strike:expiry:price:qty".
+// The order's processed_premium is the magnitude of the legs' net cash.
+func multi(id, sym, ts string, legs ...string) broker.Order {
+	o := broker.Order{ID: id, Symbol: sym, State: broker.StateFilled, BrokerState: "filled", Multiplier: broker.N("100.0000"),
+		TimeInForce: "gtc", CreatedAt: ts}
+	net, qty := decimal.Zero, decimal.Zero
+	for _, s := range legs {
+		p := strings.Split(s, ":")
+		side, effect, right, strike, exp, price, q := p[0], p[1], p[2], p[3], p[4], p[5], p[6]
+		cash := d(price).Mul(d(q)).Mul(d("100"))
+		if side == broker.Sell { // selling brings cash in, buying sends it out, to open or to close
+			net = net.Add(cash)
+		} else {
+			net = net.Sub(cash)
+		}
+		qty = d(q)
+		o.Legs = append(o.Legs, broker.Leg{InstrumentID: sym + strike + exp + right, Side: side, Effect: effect, Ratio: 1,
+			Right: right, Strike: broker.N(strike), Expiry: exp,
+			Executions: []broker.Execution{{ID: id + s, Price: broker.N(price), Quantity: broker.N(q), Time: ts}}})
+	}
+	o.Premium = broker.N(net.Abs().String())
+	o.FilledQuantity = broker.N(qty.StringFixed(5))
+	return o
+}
+
+// A credit spread: short $50 put sold at 1.20, long $48 put bought at 0.40, 2 contracts.
+// Net credit 2 × 100 × (1.20 − 0.40) = $160, each leg on its own contract and
+// remembering the order it came from.
+func TestMultiLegOrderRecordsEachLegAgainstItsOwnContract(t *testing.T) {
+	open := multi("sp1", "XYZ", "2026-10-05T15:00:00Z",
+		"sell:open:put:50.0000:2026-12-18:1.20:2", "buy:open:put:48.0000:2026-12-18:0.40:2")
+	l := build(t, []broker.Order{open}, nil)
+	if len(l.Legs) != 2 {
+		t.Fatalf("%d legs, want 2", len(l.Legs))
+	}
+	var short, long *Leg
+	for i := range l.Legs {
+		switch l.Legs[i].Key.Strike {
+		case "50":
+			short = &l.Legs[i]
+		case "48":
+			long = &l.Legs[i]
+		}
+	}
+	if short == nil || long == nil {
+		t.Fatalf("legs by strike: %+v", l.Legs)
+	}
+	if short.Long || !long.Long || !short.MultiLeg || !long.MultiLeg {
+		t.Errorf("short.Long=%v long.Long=%v multi=%v/%v", short.Long, long.Long, short.MultiLeg, long.MultiLeg)
+	}
+	want(t, "short credit", short.Credit, "240") // 1.20 × 2 × 100
+	want(t, "long debit", long.Debit, "80")      // 0.40 × 2 × 100
+	want(t, "short fill/sh", short.FillPerShare, "1.2")
+	want(t, "long fill/sh", long.FillPerShare, "0.4")
+	for _, lg := range []*Leg{short, long} {
+		if lg.Kind != "" {
+			t.Errorf("%s kind %q: the strategy classifies a multi-leg order's legs", lg.Key, lg.Kind)
+		}
+		if len(lg.Fills) != 1 || lg.Fills[0].OrderID != "sp1" || lg.Fills[0].OrderLegs != 2 {
+			t.Errorf("%s fills %+v", lg.Key, lg.Fills)
+		}
+	}
+	want(t, "open net", l.OpenCredit, "160") // 240 − 80
+	want(t, "realized", l.Realized, "0")
+}
+
+// Closing the spread: buy back the short at 0.50, sell the long at 0.10.
+// Realized = 160 + (−100 + 20) = $80 (credit 240 − 80 paid, less 100 to close the short plus 20 for the long).
+func TestMultiLegClosePairsWithItsOpen(t *testing.T) {
+	open := multi("sp1", "XYZ", "2026-10-05T15:00:00Z",
+		"sell:open:put:50.0000:2026-12-18:1.20:2", "buy:open:put:48.0000:2026-12-18:0.40:2")
+	closeAll := multi("sp2", "XYZ", "2026-10-20T15:00:00Z",
+		"buy:close:put:50.0000:2026-12-18:0.50:2", "sell:close:put:48.0000:2026-12-18:0.10:2")
+	l := build(t, []broker.Order{open, closeAll}, nil)
+	if len(l.Legs) != 2 {
+		t.Fatalf("%d legs, want 2", len(l.Legs))
+	}
+	for _, lg := range l.Legs {
+		if lg.End != EndBought || lg.OpenQty != 0 {
+			t.Errorf("%s end %s open %d", lg.Key, lg.End, lg.OpenQty)
+		}
+	}
+	want(t, "realized", l.Realized, "80") // (240 − 100) + (20 − 80)
+	if l.RealizedLegs != 2 {
+		t.Errorf("realized legs %d", l.RealizedLegs)
+	}
+}
+
+// A long leg's cash runs the other way: it opens with a debit and closes with a credit.
+func TestLongLegOpensWithDebitClosesWithCredit(t *testing.T) {
+	l := build(t, []broker.Order{
+		order("l1", "HHH", "buy", "open", "call", "600.0000", "2026-12-18", "2026-10-26T15:00:00Z", "1.00:1"),
+		order("l2", "HHH", "sell", "close", "call", "600.0000", "2026-12-18", "2026-10-27T15:00:00Z", "1.50:1"),
+	}, nil)
+	lg := l.Legs[0]
+	if !lg.Long || lg.MultiLeg || lg.Kind != "" {
+		t.Errorf("leg %+v", lg)
+	}
+	want(t, "debit", lg.Debit, "100")
+	want(t, "credit", lg.Credit, "150")
+	want(t, "realized", l.Realized, "50")
+}
+
+func TestMultiLegOrderMustAgreeWithItsProcessedTotals(t *testing.T) {
+	run := func(o broker.Order) error {
+		_, err := Build(Input{AsOf: "2026-11-04", CampaignStart: campaign, Orders: []broker.Order{o}})
+		return err
+	}
+	good := multi("sp1", "XYZ", "2026-10-05T15:00:00Z", "sell:open:put:50.0000:2026-12-18:1.20:2", "buy:open:put:48.0000:2026-12-18:0.40:2")
+	if err := run(good); err != nil {
+		t.Fatalf("good spread: %v", err)
+	}
+	bad := good
+	bad.Premium = broker.N("200") // the legs net $160
+	if run(bad) == nil {
+		t.Error("expected an error when the legs' net disagrees with processed_premium")
+	}
+	short := good
+	short.FilledQuantity = broker.N("1.00000") // each leg executed 2
+	if run(short) == nil {
+		t.Error("expected an error when a leg's quantity disagrees with processed_quantity × ratio")
+	}
+}
+
+// A long and a short on one contract at once is two positions the ledger can't tell apart.
+func TestRefusesOppositeSidesOnOneContract(t *testing.T) {
+	_, err := Build(Input{AsOf: "2026-11-04", CampaignStart: campaign, Orders: []broker.Order{
+		order("s", "HHH", "sell", "open", "call", "600.0000", "2026-12-18", "2026-10-26T15:00:00Z", "1.00:1"),
+		order("l", "HHH", "buy", "open", "call", "600.0000", "2026-12-18", "2026-10-27T15:00:00Z", "1.00:1"),
+	}})
+	if err == nil {
+		t.Error("expected an error")
 	}
 }

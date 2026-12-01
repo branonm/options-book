@@ -55,7 +55,7 @@ type ShortPut struct {
 
 // Block is a share holding with the calls written against it.
 type Block struct {
-	ledger.Block
+	BlockFigures
 	Price    decimal.Decimal `json:"price"` // last trade, from the snapshot's quotes
 	HasPrice bool            `json:"has_price"`
 	Calls    []*ShortCall    `json:"calls"`
@@ -77,6 +77,8 @@ type Account struct {
 	Uncovered []*ShortCall `json:"uncovered_calls,omitempty"`
 	// Option positions Robinhood reports that no open leg explains.
 	Orphans []broker.OptionPosition `json:"orphan_positions,omitempty"`
+	// Warnings from building the blocks (a partial call-away); the ledger's own are on Ledger.
+	blockWarnings []string
 	// Inputs that were missing from the snapshot, so some checks could not run.
 	openOrdersKnown bool
 	positionsKnown  bool
@@ -106,19 +108,21 @@ func Assemble(cfg *config.Book, snap *snapshot.Snapshot, asOf time.Time) (*Book,
 		if !ok {
 			continue
 		}
-		l, err := ledger.Build(ledger.Input{
-			Account:       ac.Name,
-			AsOf:          asOf.Format("2006-01-02"),
-			CampaignStart: cfg.CampaignStart,
-			BlockStarts:   ac.BlockStarts,
-			Orders:        raw.Orders,
-			Equity:        raw.Equity,
-			Expirations:   snap.Expirations,
+		l, blocks, warnings, err := BuildLedger(LedgerInput{
+			Input: ledger.Input{
+				Account:       ac.Name,
+				AsOf:          asOf.Format("2006-01-02"),
+				CampaignStart: cfg.CampaignStart,
+				Orders:        raw.Orders,
+				Expirations:   snap.Expirations,
+			},
+			Equity:      raw.Equity,
+			BlockStarts: ac.BlockStarts,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", ac.Name, err)
 		}
-		a, err := assembleAccount(ac, l, raw, snap)
+		a, err := assembleAccount(ac, l, blocks, warnings, raw, snap)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", ac.Name, err)
 		}
@@ -133,12 +137,41 @@ func Assemble(cfg *config.Book, snap *snapshot.Snapshot, asOf time.Time) (*Book,
 	return bk, nil
 }
 
-func assembleAccount(ac config.Account, l *ledger.AccountLedger, raw *snapshot.Account, snap *snapshot.Snapshot) (*Account, error) {
+// LedgerInput is what the wheel's view of one account is a function of: the
+// ledger's input plus the shares held and the block start overrides.
+type LedgerInput struct {
+	ledger.Input
+	Equity      []broker.EquityPosition
+	BlockStarts map[string]string // symbol -> date; premium counted from this date (default CampaignStart)
+}
+
+// BuildLedger runs the generic ledger over a wheel account and adds what only
+// the wheel has: the account's blocks and their warnings. The wheel writes
+// single-leg short premium, so any other filled order is refused here, not in
+// the ledger.
+func BuildLedger(in LedgerInput) (*ledger.AccountLedger, []BlockFigures, []string, error) {
+	if err := CheckOrders(in.Orders); err != nil {
+		return nil, nil, nil, err
+	}
+	h, err := ParseHoldings(in.Equity)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	in.HeldShares = h.Shares
+	l, err := ledger.Build(in.Input)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	blocks, warnings := BuildBlocks(in.Account, l.Legs, h, in.CampaignStart, in.BlockStarts)
+	return l, blocks, warnings, nil
+}
+
+func assembleAccount(ac config.Account, l *ledger.AccountLedger, figures []BlockFigures, blockWarnings []string, raw *snapshot.Account, snap *snapshot.Snapshot) (*Account, error) {
 	pool := ac.Pool
 	if pool == "" {
 		pool = ac.Name
 	}
-	a := &Account{Name: ac.Name, Label: ac.Label, Pool: pool, Expected: ac.ExpectedSymbols, Ledger: l,
+	a := &Account{Name: ac.Name, Label: ac.Label, Pool: pool, Expected: ac.ExpectedSymbols, Ledger: l, blockWarnings: blockWarnings,
 		openOrdersKnown: raw.OrdersAllStates, positionsKnown: raw.HasPositions, portfolio: raw.Portfolio}
 
 	closers := map[string][]Closer{} // option_id
@@ -169,8 +202,8 @@ func assembleAccount(ac config.Account, l *ledger.AccountLedger, raw *snapshot.A
 	}
 
 	blocks := map[string]*Block{}
-	for _, lb := range l.Blocks {
-		b := &Block{Block: lb}
+	for _, lb := range figures {
+		b := &Block{BlockFigures: lb}
 		b.Price, b.HasPrice = snap.Quotes[lb.Symbol]
 		blocks[lb.Symbol] = b
 		a.Blocks = append(a.Blocks, b)
@@ -214,6 +247,41 @@ func assembleAccount(ac config.Account, l *ledger.AccountLedger, raw *snapshot.A
 	}
 	sort.Slice(a.Orphans, func(i, j int) bool { return a.Orphans[i].InstrumentID < a.Orphans[j].InstrumentID })
 	return a, nil
+}
+
+// Warnings are the ledger's warnings followed by the blocks', in the order the
+// single ledger once listed them.
+func (a *Account) Warnings() []string {
+	return append(append([]string(nil), a.Ledger.Warnings...), a.blockWarnings...)
+}
+
+// LedgerReport is the account's ledger as `ob ledger --json` prints it: the
+// generic ledger's figures with the wheel's blocks between the legs and the
+// warnings, in the field order the single ledger used.
+type LedgerReport struct {
+	Account             string          `json:"account"`
+	Realized            decimal.Decimal `json:"realized"`
+	RealizedLegs        int             `json:"realized_legs"`
+	ProfitableLegs      int             `json:"profitable_legs"`
+	OpenCredit          decimal.Decimal `json:"open_credit"`
+	BasisCredit         decimal.Decimal `json:"acquisition_put_credit_in_basis"`
+	PreCampaign         int             `json:"pre_campaign_legs_excluded"`
+	AssignedCallPremium decimal.Decimal `json:"assigned_call_premium"`
+	Legs                []ledger.Leg    `json:"legs"`
+	Blocks              []BlockFigures  `json:"blocks"`
+	Warnings            []string        `json:"warnings,omitempty"`
+}
+
+// LedgerReport is the account's ledger with its blocks and all its warnings.
+func (a *Account) LedgerReport() LedgerReport {
+	l := a.Ledger
+	r := LedgerReport{Account: l.Account, Realized: l.Realized, RealizedLegs: l.RealizedLegs, ProfitableLegs: l.ProfitableLegs,
+		OpenCredit: l.OpenCredit, BasisCredit: l.BasisCredit, PreCampaign: l.PreCampaign,
+		AssignedCallPremium: l.AssignedCallPremium, Legs: l.Legs, Warnings: a.Warnings()}
+	for _, b := range a.Blocks {
+		r.Blocks = append(r.Blocks, b.BlockFigures)
+	}
+	return r
 }
 
 // Value is the account's share value at snapshot quotes.
