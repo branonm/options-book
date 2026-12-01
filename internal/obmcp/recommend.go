@@ -148,7 +148,7 @@ func (s *tools) recommend(ctx context.Context, _ *mcp.CallToolRequest, in Recomm
 		return nil, Result{}, err
 	}
 	runID, err := store.RecordRun(ctx, s.d.DB, store.Run{
-		Tool: "recommend", Args: in, SnapshotID: snapID, Book: bc.Name, RulesSHA: bc.RulesSHA, BookSHA: bc.BookSHA, AccountsSHA: s.d.AccountsSHA,
+		Tool: "recommend", Args: in, SnapshotID: snapID, Book: bc.Name, RulesSHA: bc.RulesSHA, BookSHA: bc.BookSHA, AccountsSHA: s.d.config().AccountsSHA,
 		Commit: s.d.Commit, Output: b.Bytes(), ExitCode: code, RanAt: s.d.Now(), Inputs: shas,
 	})
 	if err != nil {

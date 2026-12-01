@@ -44,6 +44,11 @@ type BookConfig struct {
 	Rules    *rules.Rules
 	BookSHA  string // sha256 of the book.json in force
 	RulesSHA string // sha256 of the rules.json in force
+	// AccountsSHA is the sha256 of the accounts.json this book was resolved
+	// against. bk fills it from the same configuration it took the book from, so
+	// a run records hashes that were in force together even if a reload lands
+	// mid-call. Zero in the configuration itself.
+	AccountsSHA string
 }
 
 type Deps struct {
@@ -55,11 +60,18 @@ type Deps struct {
 	// may be given whichever book covers them; AccountsSHA is that file's sha256.
 	Accounts    *config.Accounts
 	AccountsSHA string
-	DB          store.DB
-	Spec        string        // how `wheel` names this store, e.g. cloudsql=INSTANCE/DATABASE
-	Commit      string        // the server's git commit, recorded on every run
-	CacheTTL    time.Duration // how long an opened store is reused; 0 reopens every call
-	Now         func() time.Time
+	// ConfigOrigin says where Books and Accounts were read from (logged, and shown by
+	// reload_config). Reload, when set, re-reads them from that source; with it nil
+	// (the configuration is compiled in) reload_config is not offered. After a
+	// reload the fields above are no longer the configuration in force: read it
+	// through config().
+	ConfigOrigin string
+	Reload       ReloadFunc
+	DB           store.DB
+	Spec         string        // how `wheel` names this store, e.g. cloudsql=INSTANCE/DATABASE
+	Commit       string        // the server's git commit, recorded on every run
+	CacheTTL     time.Duration // how long an opened store is reused; 0 reopens every call
+	Now          func() time.Time
 
 	// Phase 5. With Vault nil, fetch_snapshot and cred_status aren't offered.
 	Vault         cred.Vault
@@ -71,23 +83,31 @@ type Deps struct {
 
 	// Notes is the owner's working notes. With it nil, the notes tools aren't offered.
 	Notes notes.Store
+
+	cfgMu    sync.RWMutex
+	cfg      *Config // set by a reload; nil until then
+	reloadMu sync.Mutex
 }
 
 // bk resolves a tool's book parameter: the named book, or the default when empty.
 func (s *tools) bk(name string) (*BookConfig, error) {
+	cfg := s.d.config()
 	if name == "" {
-		name = s.d.DefaultBook
+		name = cfg.DefaultBook
 	}
-	b, ok := s.d.Books[name]
+	b, ok := cfg.Books[name]
 	if !ok {
 		var have []string
-		for n := range s.d.Books {
+		for n := range cfg.Books {
 			have = append(have, n)
 		}
 		sort.Strings(have)
 		return nil, fmt.Errorf("no book %q (this server has: %s)", name, strings.Join(have, ", "))
 	}
-	return b, nil
+	// A copy, stamped with the accounts hash of the same configuration.
+	stamped := *b
+	stamped.AccountsSHA = cfg.AccountsSHA
+	return &stamped, nil
 }
 
 // Instructions are sent to Claude when it connects.
@@ -144,6 +164,9 @@ func Register(server *mcp.Server, d *Deps) {
 	}
 	if d.Notes != nil {
 		registerNotes(server, s)
+	}
+	if d.Reload != nil {
+		registerReconfig(server, s)
 	}
 }
 
@@ -229,7 +252,7 @@ func (s *tools) figures(ctx context.Context, tool string, args any, bk *BookConf
 		return nil, Result{}, err
 	}
 	id, err := store.RecordRun(ctx, s.d.DB, store.Run{
-		Tool: tool, Args: args, SnapshotID: snapID, Book: bk.Name, RulesSHA: bk.RulesSHA, BookSHA: bk.BookSHA, AccountsSHA: s.d.AccountsSHA,
+		Tool: tool, Args: args, SnapshotID: snapID, Book: bk.Name, RulesSHA: bk.RulesSHA, BookSHA: bk.BookSHA, AccountsSHA: bk.AccountsSHA,
 		Commit: s.d.Commit, Output: b.Bytes(), ExitCode: code, RanAt: s.d.Now(),
 	})
 	if err != nil {

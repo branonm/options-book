@@ -105,7 +105,9 @@ resource "google_cloud_run_v2_service" "mcp" {
     service_account = google_service_account.mcp.email
     scaling {
       min_instance_count = 0
-      max_instance_count = 2
+      # One instance, so reload_config (which changes only the instance that
+      # handled the call) applies to the whole server.
+      max_instance_count = 1
     }
     max_instance_request_concurrency = 20
     timeout                          = "30s"

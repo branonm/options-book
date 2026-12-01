@@ -62,7 +62,7 @@ func (s *tools) account(name string) error {
 	if name == "" {
 		return nil
 	}
-	if _, ok := s.d.Accounts.Account(name); ok {
+	if _, ok := s.d.config().Accounts.Account(name); ok {
 		return nil
 	}
 	return fmt.Errorf("no account %q in %s", name, layout.AccountsConfig)
@@ -74,7 +74,7 @@ func (s *tools) account(name string) error {
 func (s *tools) brokerOf(account, explicit string) (string, error) {
 	src := explicit
 	if account != "" {
-		if a, ok := s.d.Accounts.Account(account); ok {
+		if a, ok := s.d.config().Accounts.Account(account); ok {
 			if explicit != "" && explicit != a.Source {
 				return "", fmt.Errorf("account %s is read through %s, not %s", account, a.Source, explicit)
 			}
