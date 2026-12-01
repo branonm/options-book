@@ -216,3 +216,19 @@ type RealizedPnLResponse struct {
 		TotalReturns string `json:"total_returns"`
 	} `json:"data"`
 }
+
+// AccountsResponse is get_accounts. Only the fields the tools read are named.
+type AccountsResponse struct {
+	Data struct {
+		Accounts []Account `json:"accounts"`
+	} `json:"data"`
+}
+
+// Account is one entry of get_accounts.
+type Account struct {
+	AccountNumber string `json:"account_number"`
+	Type          string `json:"type"` // cash, limited_margin, margin
+	OptionLevel   string `json:"option_level"`
+	State         string `json:"state"`
+	Deactivated   bool   `json:"deactivated"`
+}

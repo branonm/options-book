@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/branonm/options-book/internal/broker"
 	"github.com/branonm/options-book/internal/history"
 	"github.com/branonm/options-book/internal/ledger"
 	"github.com/branonm/options-book/internal/snapshot"
@@ -248,6 +249,12 @@ func validateBody(role, p string, b []byte, brokerName string) error {
 		_, err = dec.EquityQuotes(p, b)
 	case RoleOptionQuotes, RoleOptionQuote:
 		_, err = dec.OptionQuotes(p, b)
+	case RoleAccounts:
+		ad, ok := broker.LookupAccountDecoder(dec.Name())
+		if !ok {
+			return fmt.Errorf("%s: broker %s has no account decoder", p, dec.Name())
+		}
+		_, err = ad.Accounts(p, b)
 	case RoleOptionInstrument:
 		_, err = dec.Instruments(p, b)
 	case RoleRealizedPnL:

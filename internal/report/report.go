@@ -291,7 +291,7 @@ func TicketOption(w io.Writer, cfg *config.Book, r *rules.Rules, at snapshot.At,
 	if err != nil {
 		return 0, fmt.Errorf("--limit: %w", err)
 	}
-	_, bk, err := Assemble(cfg, at, asOf)
+	snap, bk, err := Assemble(cfg, at, asOf)
 	if err != nil {
 		return 0, err
 	}
@@ -299,7 +299,7 @@ func TicketOption(w io.Writer, cfg *config.Book, r *rules.Rules, at snapshot.At,
 	if err != nil {
 		return 0, err
 	}
-	ex := BuildExecution(cfg, t)
+	ex := BuildExecution(cfg, t, snap)
 	if asJSON {
 		if err := emit(w, ticketJSON{t, ex}); err != nil {
 			return 0, err

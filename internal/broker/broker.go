@@ -380,3 +380,49 @@ func LookupEntryForm(name string) (EntryForm, bool) {
 	f, ok := entryForms[name]
 	return f, ok
 }
+
+// AccountInfo is what a broker says an account may do: the facts a ticket
+// needs to know whether an order is possible there (PLAN.md addendum B). It
+// carries the last four characters of the account number, never the number.
+type AccountInfo struct {
+	Last4 string
+	// Type is the account's trading type as the broker names it: "cash",
+	// "limited_margin" or "margin".
+	Type string
+	// OptionLevel is the options approval level, 0 when none is reported.
+	OptionLevel int
+	// Active is false for a deactivated or not-yet-active account.
+	Active bool
+}
+
+// AllowsSingleLeg reports whether the account may open a covered call or a
+// cash-secured put: level 2 or above, on an active account, of any type.
+func (a AccountInfo) AllowsSingleLeg() bool { return a.Active && a.OptionLevel >= 2 }
+
+// AccountDecoder is the optional capability that reads a broker's account
+// list. An adapter without one leaves the ticket's ability line "not verified".
+type AccountDecoder interface {
+	Name() string
+	Accounts(name string, body []byte) ([]AccountInfo, error)
+}
+
+var accountDecoders = map[string]AccountDecoder{}
+
+// RegisterAccountDecoder makes an adapter's account decoder available by name.
+func RegisterAccountDecoder(d AccountDecoder) {
+	mu.Lock()
+	defer mu.Unlock()
+	if _, dup := accountDecoders[d.Name()]; dup {
+		panic("broker: account decoder " + d.Name() + " registered twice")
+	}
+	accountDecoders[d.Name()] = d
+}
+
+// LookupAccountDecoder returns a registered account decoder, or false when
+// the adapter has none.
+func LookupAccountDecoder(name string) (AccountDecoder, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	d, ok := accountDecoders[name]
+	return d, ok
+}

@@ -197,14 +197,15 @@ func (s *tools) fetchSnapshot(ctx context.Context, _ *mcp.CallToolRequest, in Fe
 }
 
 type fetcher struct {
-	t     *tools
-	rc    *rhmcp.Client
-	dec   broker.Decoder
-	bc    *BookConfig
-	id    string
-	log   *bytes.Buffer
-	pulls map[string][][]string // account → page names per query
-	prov  []string              // PROVENANCE.md table rows
+	t        *tools
+	rc       *rhmcp.Client
+	dec      broker.Decoder
+	bc       *BookConfig
+	id       string
+	log      *bytes.Buffer
+	pulls    map[string][][]string // account → page names per query
+	prov     []string              // PROVENANCE.md table rows
+	acctResp *rhmcp.Response       // the get_accounts response accounts() read; stored once the snapshot is open
 }
 
 type account struct {
@@ -225,6 +226,7 @@ func (f *fetcher) accounts(ctx context.Context) ([]account, error) {
 	if err != nil {
 		return nil, err
 	}
+	f.acctResp = r
 	var v any
 	if err := json.Unmarshal(r.Body, &v); err != nil {
 		return nil, fmt.Errorf("get_accounts: %w", err)
@@ -322,6 +324,10 @@ func (f *fetcher) one(ctx context.Context, tool string, args map[string]any) (*r
 }
 
 func (f *fetcher) fill(ctx context.Context, accts []account) error {
+	// What each account may do, verbatim, so a ticket can check it later.
+	if err := f.put(ctx, f.acctResp, store.RoleAccounts, "", ""); err != nil {
+		return err
+	}
 	src, err := f.t.source(ctx)
 	if err != nil {
 		return err

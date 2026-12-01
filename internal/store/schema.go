@@ -42,6 +42,7 @@ const (
 	RoleOptionInstrument = "option_instrument"
 	RoleRealizedPnL      = "realized_pnl"
 	RoleExpected         = "expected"
+	RoleAccounts         = "accounts" // snapshots/<id>/accounts.json: get_accounts (what each account may do)
 
 	RoleOrdersPull         = "orders_pull"          // <acct>/orders_pull/<page>.json; instrument holds the page name
 	RoleOptionOrdersAll    = "option_orders_all"    // pre-log snapshots: a full saved history
@@ -95,6 +96,7 @@ var roleFile = map[string]string{
 	RoleEquityQuotes:       layout.EquityQuotes,
 	RoleOptionQuotes:       layout.OptionQuotes,
 	RoleExpected:           layout.Expected,
+	RoleAccounts:           layout.Accounts,
 }
 
 // roleOfFile is roleFile inverted.
@@ -117,7 +119,7 @@ func (m Member) Path() (string, error) {
 	switch m.Role {
 	case RoleEquityPositions, RoleOptionPositions, RolePortfolio, RoleOptionOrdersAll, RoleOptionOrdersFilled:
 		return path.Join(snap, layout.AccountFile(m.Account, roleFile[m.Role])), need(true, false)
-	case RoleEquityQuotes, RoleOptionQuotes, RoleExpected:
+	case RoleEquityQuotes, RoleOptionQuotes, RoleExpected, RoleAccounts:
 		return path.Join(snap, roleFile[m.Role]), need(false, false)
 	case RoleProvenance:
 		return path.Join(snap, layout.Provenance), need(false, false)
@@ -157,7 +159,7 @@ func classify(snap, rel string) (fileKind, Member, error) {
 		return kindGenerated, m, nil
 	case rel == layout.Provenance:
 		m.Role = RoleProvenance
-	case len(p) == 1 && (rel == layout.EquityQuotes || rel == layout.OptionQuotes || rel == layout.Expected):
+	case len(p) == 1 && (rel == layout.EquityQuotes || rel == layout.OptionQuotes || rel == layout.Accounts || rel == layout.Expected):
 		m.Role = roleOfFile[rel]
 	case len(p) == 3 && p[0] == layout.OptionsDir && (p[2] == layout.QuoteFile || p[2] == layout.InstrumentFile):
 		m.Instrument = p[1]
@@ -189,6 +191,8 @@ func callFor(role string) (source, call string) {
 		return "robinhood", "get_option_positions"
 	case RolePortfolio:
 		return "robinhood", "get_portfolio"
+	case RoleAccounts:
+		return "robinhood", "get_accounts"
 	case RoleEquityQuotes:
 		return "robinhood", "get_equity_quotes"
 	case RoleOptionQuotes, RoleOptionQuote:
