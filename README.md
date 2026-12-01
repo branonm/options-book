@@ -99,6 +99,15 @@ place `old` occurs. A write is refused if the note has moved since, and nothing 
 every earlier generation can be read back. The tools exist only when the server has a notes bucket;
 `infra/gcp/notes_bucket.tf` creates one.
 
+The real **configuration** (`accounts.json`, and each book's `book.json` and `rules.json`) is read from
+the config bucket (`CONFIG_BUCKET`) when the server starts. `reload_config` re-reads it without a
+deploy: the new files are read and parsed in full first, and only a complete, valid set replaces the
+one in force. If anything is unreadable or invalid, nothing changes and the tool says why, so a bad
+edit cannot take the server down. The result lists which files changed, by hash. It reloads only the
+instance that handled the call; another running instance keeps its configuration until it restarts or
+is reloaded, and every run records the hashes of the files it used, so a mismatch would show. The tool
+exists only when the server has a config bucket.
+
 ## Accounts, books and rules
 
 `config/accounts.json` lists every account (its label, the last four characters of its number,

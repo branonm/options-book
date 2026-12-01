@@ -246,7 +246,7 @@ func (s *tools) ticketContract(ctx context.Context, in TicketIn) (*mcp.CallToolR
 		return nil, Result{}, err
 	}
 	id, err := store.RecordRun(ctx, s.d.DB, store.Run{
-		Tool: "ticket", Args: in, SnapshotID: snapID, Book: bc.Name, RulesSHA: bc.RulesSHA, BookSHA: bc.BookSHA, AccountsSHA: s.d.AccountsSHA,
+		Tool: "ticket", Args: in, SnapshotID: snapID, Book: bc.Name, RulesSHA: bc.RulesSHA, BookSHA: bc.BookSHA, AccountsSHA: s.d.config().AccountsSHA,
 		Commit: s.d.Commit, Output: b.Bytes(), ExitCode: code, RanAt: s.d.Now(), Inputs: inputs,
 	})
 	if err != nil {

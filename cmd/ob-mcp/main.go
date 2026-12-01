@@ -23,7 +23,7 @@
 //	CLOUDSQL_DATABASE        STORE=cloudsql: the database name
 //	CLOUDSQL_USER            STORE=cloudsql: the IAM database user (the service account email without .gserviceaccount.com)
 //	POSTGRES_DSN             STORE=postgres: a DSN for a local database (local testing only)
-//	CONFIG_BUCKET            optional: a bucket holding accounts.json and books/<book>/{book,rules}.json, read at startup instead of the compiled-in defaults (fails closed)
+//	CONFIG_BUCKET            optional: a bucket holding accounts.json and books/<book>/{book,rules}.json, read at startup instead of the compiled-in defaults (fails closed); with it set, the reload_config tool re-reads it without a deploy (also fails closed: a bad edit changes nothing)
 //	NOTES_BUCKET             optional: a private, versioned bucket for the owner's working notes (notes/<name>.md), served by notes_list, notes_read and notes_write; an unusable one is logged and the tools report it, the server still starts
 //	CACHE_TTL                how long an opened, verified store is reused (default 5m)
 //	LOCAL_TESTING            "true" allows an http PUBLIC_URL (local testing only)
@@ -130,42 +130,73 @@ type storeConfig struct {
 }
 
 // newDepsConfig is the server's dependencies without a store or credentials:
-// the books, rules and accounts (compiled in, or from the config bucket).
+// the books, rules and accounts (compiled in, or from the config bucket). With
+// a bucket it also sets Reload, so reload_config can re-read it later.
 func newDepsConfig(sc storeConfig, ttl time.Duration) (*obmcp.Deps, error) {
 	cs, err := embeddedConfig()
+	var reload obmcp.ReloadFunc
 	if sc.ConfigBucket != "" {
 		var objs objectStore
 		if objs, err = newGCSObjects(context.Background(), sc.ConfigBucket); err == nil {
 			cs, err = bucketConfig(context.Background(), objs, sc.ConfigBucket)
+			reload = bucketReloader(objs, sc.ConfigBucket)
 		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	log.Printf("config: %s", cs.Origin)
-	accounts, err := config.ParseAccounts(layout.AccountsConfig+" ("+cs.Origin+")", cs.Accounts)
+	cfg, err := buildConfig(cs)
 	if err != nil {
 		return nil, err
+	}
+	return &obmcp.Deps{
+		Books: cfg.Books, DefaultBook: cfg.DefaultBook, Accounts: cfg.Accounts, AccountsSHA: cfg.AccountsSHA,
+		ConfigOrigin: cfg.Origin, Reload: reload,
+		Commit: buildCommit(), CacheTTL: ttl,
+	}, nil
+}
+
+// bucketReloader re-reads the whole configuration from the bucket and parses
+// it exactly as startup does. It returns a candidate and changes nothing, so a
+// failure at any step leaves the configuration in force as it was.
+func bucketReloader(objs objectStore, bucket string) obmcp.ReloadFunc {
+	return func(ctx context.Context) (obmcp.Config, error) {
+		cs, err := bucketConfig(ctx, objs, bucket)
+		if err != nil {
+			return obmcp.Config{}, err
+		}
+		return buildConfig(cs)
+	}
+}
+
+// buildConfig parses a configSet in full: accounts.json, then every book's
+// book.json (against those accounts) and rules.json. Startup and a reload both
+// run it, so a configuration that would stop the server from starting is also
+// refused as a reload.
+func buildConfig(cs *configSet) (obmcp.Config, error) {
+	accounts, err := config.ParseAccounts(layout.AccountsConfig+" ("+cs.Origin+")", cs.Accounts)
+	if err != nil {
+		return obmcp.Config{}, err
 	}
 	bks := map[string]*obmcp.BookConfig{}
 	for name, bf := range cs.Books {
 		bb, rb := bf.Book, bf.Rules
 		cfg, err := config.ParseBook(name, layout.BookFile(name)+" ("+cs.Origin+")", bb, accounts)
 		if err != nil {
-			return nil, err
+			return obmcp.Config{}, err
 		}
 		r, err := rules.Parse(layout.RulesFile(name)+" ("+cs.Origin+")", rb)
 		if err != nil {
-			return nil, err
+			return obmcp.Config{}, err
 		}
 		bks[name] = &obmcp.BookConfig{Name: name, Cfg: cfg, Rules: r, BookSHA: store.SHA256(bb), RulesSHA: store.SHA256(rb)}
 	}
 	if bks[layout.DefaultBook] == nil {
-		return nil, fmt.Errorf("the default book %q is not in the configuration (%s)", layout.DefaultBook, cs.Origin)
+		return obmcp.Config{}, fmt.Errorf("the default book %q is not in the configuration (%s)", layout.DefaultBook, cs.Origin)
 	}
-	return &obmcp.Deps{
-		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accounts, AccountsSHA: store.SHA256(cs.Accounts),
-		Commit: buildCommit(), CacheTTL: ttl,
+	return obmcp.Config{
+		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accounts, AccountsSHA: store.SHA256(cs.Accounts), Origin: cs.Origin,
 	}, nil
 }
 

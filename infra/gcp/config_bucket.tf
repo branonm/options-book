@@ -3,7 +3,8 @@
 # books/<book>/{book,rules}.json from here at startup and refuses to start if
 # they are unreadable. It can read, never write: a change is an upload by the
 # owner, and versioning keeps every earlier generation. The generation numbers
-# read are logged at startup.
+# read are logged at startup, and again whenever reload_config re-reads the
+# bucket (a bad edit is refused and the configuration in force stays).
 resource "google_storage_bucket" "config" {
   count                       = var.config_bucket == "" ? 0 : 1
   name                        = var.config_bucket
