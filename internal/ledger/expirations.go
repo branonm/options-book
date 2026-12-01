@@ -116,37 +116,6 @@ func resolveExpiration(l *Leg, exps map[string]Expiration) {
 	}
 }
 
-// callAwayReset returns the day after the latest full call-away on a symbol:
-// a call assigned at expiry while no other call on that symbol was open
-// across the same expiration (the book writes whole blocks, so every share
-// went). A partial assignment cannot be split from the order record; it
-// returns a warning instead, and block_starts in config/book.json settles it.
-func callAwayReset(legs []Leg, symbol string) (string, string) {
-	reset := ""
-	for _, a := range legs {
-		if a.Key.Symbol != symbol || a.Key.Type != "call" || a.End != EndAssigned || a.PreCampaign {
-			continue
-		}
-		exp := a.Key.Expiry
-		for _, o := range legs {
-			if o.Key.Symbol != symbol || o.Key.Type != "call" || o.PreCampaign || (o.OptionID == a.OptionID && o.OpenedAt == a.OpenedAt) {
-				continue
-			}
-			openAcross := o.OpenedAt <= exp && (o.End == EndOpen || o.ClosedAt > exp)
-			if openAcross {
-				return "", fmt.Sprintf("%s %s was assigned while %s was still open: a partial call-away. Block premium is not reset; set block_starts for %s in config/book.json if the block changed",
-					symbol, a.Key, o.Key, symbol)
-			}
-		}
-		if d, err := time.Parse("2006-01-02", exp); err == nil {
-			if r := d.AddDate(0, 0, 1).Format("2006-01-02"); r > reset {
-				reset = r
-			}
-		}
-	}
-	return reset, ""
-}
-
 // ExpirationsDoc is the _doc line history/expirations.json is written with.
 // The store Source regenerates the file with it, so it must not change
 // without re-importing.

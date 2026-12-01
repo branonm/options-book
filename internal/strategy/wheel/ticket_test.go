@@ -39,7 +39,7 @@ func option(sym, typ, strike, exp, bid, ask, delta string, oi int64, at string) 
 func ticketBook(sym string, shares int64, basis, premium, spot, total, bp string) *Book {
 	shD := decimal.NewFromInt(shares)
 	be := shD.Mul(d(basis)).Sub(d(premium)).DivRound(shD, ledger.DivPlaces)
-	b := &Block{Block: ledger.Block{Symbol: sym, Shares: shares, Basis: d(basis), Premium: d(premium), Breakeven: be}, Price: d(spot), HasPrice: true}
+	b := &Block{BlockFigures: BlockFigures{Symbol: sym, Shares: shares, Basis: d(basis), Premium: d(premium), Breakeven: be}, Price: d(spot), HasPrice: true}
 	a := &Account{Name: "roth", Pool: "roth", Blocks: []*Block{b}, Ledger: &ledger.AccountLedger{},
 		openOrdersKnown: true, positionsKnown: true,
 		portfolio: &broker.Balance{TotalValue: broker.N(total)}}

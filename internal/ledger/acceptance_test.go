@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/branonm/options-book/internal/broker"
 	"github.com/branonm/options-book/internal/ledger"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store/storetest"
@@ -52,11 +53,6 @@ func checkSnapshot(t *testing.T, at snapshot.At) {
 			Realized    decimal.Decimal `json:"realized"`
 			OpenCredit  decimal.Decimal `json:"open_credit"`
 			BasisCredit decimal.Decimal `json:"basis_credit"`
-			Blocks      map[string]struct {
-				Shares    int64           `json:"shares"`
-				Premium   decimal.Decimal `json:"premium"`
-				Breakeven decimal.Decimal `json:"breakeven"`
-			} `json:"blocks"`
 		} `json:"accounts"`
 		Combined struct {
 			RealizedLegs int `json:"realized_legs"`
@@ -77,7 +73,7 @@ func checkSnapshot(t *testing.T, at snapshot.At) {
 			t.Fatal(err)
 		}
 		raw := snap.Accounts[name]
-		in := ledger.Input{Account: name, AsOf: want.AsOf, CampaignStart: campaignStart(t, at), Orders: raw.Orders, Equity: raw.Equity, Expirations: snap.Expirations}
+		in := ledger.Input{Account: name, AsOf: want.AsOf, CampaignStart: campaignStart(t, at), Orders: raw.Orders, HeldShares: heldShares(raw.Equity), Expirations: snap.Expirations}
 		l, err := ledger.Build(in)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -94,24 +90,6 @@ func checkSnapshot(t *testing.T, at snapshot.At) {
 		}
 		if !l.BasisCredit.Equal(w.BasisCredit) {
 			t.Errorf("%s acquisition-put basis credit = %s, want %s", name, l.BasisCredit, w.BasisCredit)
-		}
-		for sym, wb := range w.Blocks {
-			var got *ledger.Block
-			for i := range l.Blocks {
-				if l.Blocks[i].Symbol == sym {
-					got = &l.Blocks[i]
-				}
-			}
-			if got == nil {
-				t.Errorf("%s %s: no block", name, sym)
-				continue
-			}
-			if got.Shares != wb.Shares || !got.Premium.Equal(wb.Premium) {
-				t.Errorf("%s %s: shares %d premium %s, want %d / %s", name, sym, got.Shares, got.Premium, wb.Shares, wb.Premium)
-			}
-			if be := got.Breakeven.Round(2); !be.Equal(wb.Breakeven) {
-				t.Errorf("%s %s: breakeven %s, want %s", name, sym, be, wb.Breakeven)
-			}
 		}
 	}
 	if legs != want.Combined.RealizedLegs {
@@ -135,4 +113,17 @@ func campaignStart(t *testing.T, _ snapshot.At) string {
 		t.Fatalf("books/ira-wheel/book.json: campaign_start: %v", err)
 	}
 	return book.CampaignStart
+}
+
+// heldShares is the whole shares held per symbol, as the wheel hands them to
+// the ledger (its blocks are checked in strategy/wheel's acceptance test).
+func heldShares(equity []broker.EquityPosition) map[string]int64 {
+	m := map[string]int64{}
+	for _, p := range equity {
+		q, err := decimal.NewFromString(p.Quantity.Text)
+		if err == nil && q.IsInteger() {
+			m[p.Symbol] = q.IntPart()
+		}
+	}
+	return m
 }
