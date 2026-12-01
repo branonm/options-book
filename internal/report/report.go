@@ -33,10 +33,8 @@ import (
 	"github.com/branonm/options-book/internal/history"
 	"github.com/branonm/options-book/internal/ledger"
 	"github.com/branonm/options-book/internal/reconcile"
-	"github.com/branonm/options-book/internal/render"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
-	"github.com/branonm/options-book/internal/strategy"
 	"github.com/branonm/options-book/internal/strategy/wheel"
 )
 
@@ -58,23 +56,20 @@ func ResolveAsOf(snap, asof string) (time.Time, error) {
 	return id.Date, nil
 }
 
-// Assemble loads a snapshot's accounts and builds the book as of asOf.
+// Assemble loads a snapshot's accounts and builds the wheel book as of asOf. It is
+// for the commands that are the wheel's alone (ledger, ticket, recommend,
+// reconcile, diff, expirations); a book running another strategy is refused.
+// The commands every strategy shares go through assembleView.
 func Assemble(cfg *config.Book, at snapshot.At, asOf time.Time) (*snapshot.Snapshot, *wheel.Book, error) {
-	var names []string
-	for _, a := range cfg.Accounts {
-		names = append(names, a.Name)
-	}
-	at.Broker = cfg.Source()
-	snap, err := snapshot.LoadAt(at, names)
+	snap, _, v, err := assembleView(cfg, at, asOf)
 	if err != nil {
 		return nil, nil, err
 	}
-	switch cfg.Strategy {
-	case strategy.Wheel:
-		bk, err := wheel.Assemble(cfg, snap, asOf)
-		return snap, bk, err
+	bk, ok := v.(*wheel.Book)
+	if !ok {
+		return nil, nil, fmt.Errorf("book %s runs the %s strategy; this command is the wheel's", cfg.Name, cfg.Strategy)
 	}
-	return nil, nil, fmt.Errorf("book %s: no implementation for strategy %q", cfg.Name, cfg.Strategy)
+	return snap, bk, nil
 }
 
 func day(t time.Time) string { return t.Format("2006-01-02") }
@@ -124,21 +119,13 @@ func Ledger(w io.Writer, cfg *config.Book, at snapshot.At, asOf time.Time, only 
 // Checkin prints defects, alerts, closers, premium, concentration shares and the
 // ladder. Exit code 1 when there is any defect.
 func Checkin(w io.Writer, cfg *config.Book, r *rules.Rules, at snapshot.At, asOf time.Time, asJSON bool) (int, error) {
-	_, bk, err := Assemble(cfg, at, asOf)
+	_, s, v, err := assembleView(cfg, at, asOf)
 	if err != nil {
 		return 0, err
 	}
-	rep := bk.Check(r)
-	if asJSON {
-		if err := emit(w, struct {
-			AsOf   string       `json:"as_of"`
-			Report wheel.Report `json:"report"`
-			Ladder []wheel.Rung `json:"ladder"`
-		}{day(asOf), rep, bk.Ladder()}); err != nil {
-			return 0, err
-		}
-	} else {
-		printCheckin(w, day(asOf), r, bk, rep)
+	rep := v.Check(r)
+	if err := s.Checkin(w, v, r, asOf, rep, asJSON); err != nil {
+		return 0, err
 	}
 	if len(rep.Defects) > 0 {
 		return 1, nil
@@ -370,14 +357,11 @@ func printTicket(out io.Writer, t *wheel.Ticket) {
 // Book renders the generated wheel-book tables. label names the snapshot in
 // the provenance line; it is "snapshots/<id>" from any store.
 func Book(w io.Writer, cfg *config.Book, r *rules.Rules, at snapshot.At, asOf time.Time, label string) error {
-	_, bk, err := Assemble(cfg, at, asOf)
+	_, s, v, err := assembleView(cfg, at, asOf)
 	if err != nil {
 		return err
 	}
-	var b strings.Builder
-	render.WheelBook(&b, bk, r, bk.Check(r), label)
-	_, err = io.WriteString(w, b.String())
-	return err
+	return s.Render(w, v, r, v.Check(r), label)
 }
 
 // CheckOrder requires from to be strictly earlier than to, using the same id

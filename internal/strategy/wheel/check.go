@@ -11,51 +11,21 @@ import (
 	"github.com/branonm/options-book/internal/broker"
 	"github.com/branonm/options-book/internal/ledger"
 	"github.com/branonm/options-book/internal/rules"
+	"github.com/branonm/options-book/internal/strategy/api"
+)
+
+// The finding types are shared by every strategy (internal/strategy/api); the
+// wheel keeps its own names for them.
+type (
+	Finding = api.Finding
+	Report  = api.Report
 )
 
 // Severity of a finding.
 const (
-	Defect = "defect" // the book is wrong and needs an order changed
-	Alert  = "alert"  // a rule trigger or a limitation; needs judgment, not a fix
+	Defect = api.Defect
+	Alert  = api.Alert
 )
-
-// Finding is one check result that did not pass.
-type Finding struct {
-	Severity string `json:"severity"`
-	Check    string `json:"check"`
-	Rule     string `json:"rule,omitempty"`
-	Account  string `json:"account,omitempty"`
-	Subject  string `json:"subject"`
-	Expected string `json:"expected,omitempty"`
-	Actual   string `json:"actual,omitempty"`
-	Detail   string `json:"detail,omitempty"`
-}
-
-func (f Finding) String() string {
-	s := fmt.Sprintf("[%s] %s %s: %s", f.Check, f.Account, f.Subject, f.Detail)
-	if f.Expected != "" || f.Actual != "" {
-		s += fmt.Sprintf(" (expected %s, actual %s)", f.Expected, f.Actual)
-	}
-	return s
-}
-
-// Report is the result of checking the whole book.
-type Report struct {
-	Defects []Finding `json:"defects"`
-	Alerts  []Finding `json:"alerts"`
-	Passed  int       `json:"checks_passed"`
-}
-
-func (r *Report) add(fs []Finding, passed int) {
-	for _, f := range fs {
-		if f.Severity == Defect {
-			r.Defects = append(r.Defects, f)
-		} else {
-			r.Alerts = append(r.Alerts, f)
-		}
-	}
-	r.Passed += passed
-}
 
 func usd(d decimal.Decimal) string { return "$" + d.StringFixed(2) }
 func rule(n int) string            { return fmt.Sprintf("Rule %d", n) }
@@ -339,16 +309,16 @@ func (bk *Book) Check(r *rules.Rules) Report {
 	var rep Report
 	for _, p := range bk.Pools {
 		for _, a := range p.Accounts {
-			rep.add(a.Check(r, bk))
+			rep.Add(a.Check(r, bk))
 		}
-		rep.add(p.Check(r, bk))
+		rep.Add(p.Check(r, bk))
 	}
 	if bk.quotes {
 		for _, c := range r.ConcentrationCaps {
 			if f, ok := capFinding(c, "book-wide", bk.CapShare); ok {
-				rep.add([]Finding{f}, 0)
+				rep.Add([]Finding{f}, 0)
 			} else {
-				rep.add(nil, 1)
+				rep.Add(nil, 1)
 			}
 		}
 	}

@@ -101,6 +101,7 @@ cmd/ob, cmd/agent-tools                 wiring, flags, output, exit codes
 | `internal/gauth` | Google sign-in for `ob-mcp`: protected-resource metadata, the token + allowed-account check, source logged never gated (B6). Copied from the phase 1 spike |
 | `internal/store` | The store's collections behind a create-only `DB` with two backends: `Postgres` (`postgres.go`, one `doc` table from `postgres_schema.sql`; `NewCloudSQL` reaches Cloud SQL through the Go connector with IAM sign-in, no password) and `Mem` for tests. Cloud SQL is the only store, and the code's and Terraform's default. `ImportRepo` from today's files; `Open` reads the store back as the repo layout (an `fs.FS` Source) and refuses it on any hash, chain or seal mismatch; `Export` / `ImportExport` / `Verify`. `storetest.Sources` gives tests every source |
 | `internal/notes` | The owner's working notes (`PLAN.md`, `BUGS.md`, design docs) in a private, versioned bucket (`NOTES_BUCKET`), standard library only. A `Store` (`List`, `Read`, `Write`) with an in-memory twin for tests and a Cloud Storage JSON API client. **Every write is guarded by the generation the caller read** (`ifGenerationMatch`; 0 creates), so a stale edit is a `*ConflictError` instead of an overwrite, and the versioned bucket keeps every earlier generation. `Change` applies one of three edits (replace all, append, or replace the one place `old` occurs) to the note as read and writes it back against the same generation. **There is no delete path** at any layer, and no note is larger than 1 MiB. `obmcp`'s `notes_list`, `notes_read` and `notes_write` are the only way a Claude session reaches it, and they exist only when `NOTES_BUCKET` is set; an unusable bucket is logged and reported by the tools, never fatal to the server |
+| `internal/strategy/api` | What every strategy shares: the `Finding` and `Report` types, the `View` (`Check`) and `Strategy` (`Assemble`, `Checkin`, `Render`) interfaces. Imports `config`, `rules` and `snapshot`, never a strategy |
 | `internal/strategy/wheel` | The domain model — `Book → Pool → Account → Block → ShortCall/ShortPut → Closer` — and `Check` on each. Also `Ticket` (proposals), and `blocks.go`: block premium, Rule 11 breakevens and the call-away reset, built from the ledger's legs, plus the wheel's refusal of any order that is not a single-leg short-premium move (`CheckOrders`) |
 | `internal/render` | Markdown wheel-book tables, golden-tested, spliced between `BEGIN/END GENERATED` markers |
 | `internal/diff` | What changed between two snapshots |
@@ -423,8 +424,12 @@ adapter. What is still to do (`PLAN.md` item 6, authoritative in
   `Executor` (Alpaca paper only, never in `wheel` or `ob-mcp`). Each adapter declares
   its `Guarantees`; a check that needs what a source can't guarantee reports
   `cannot_verify`.
-- **Strategies are plug-ins** under `internal/strategy/<id>` (`ParseRules`, `Check`,
-  `Render` over a `BookView`). The old `internal/book` is now `strategy/wheel` (3c); block
+- **Strategies are plug-ins** under `internal/strategy/<id>`, implementing `internal/strategy/api` (step 5b):
+  `Assemble` a view from a snapshot, `Check` it, print the `Checkin`, `Render` the live-doc tables. `report`
+  holds the id → implementation map (`strategies`) and `checkin` and `book` dispatch through it; the
+  commands that are the wheel's alone (`ledger`, `ticket`, `recommend`, `reconcile`, `diff`, `expirations`)
+  call `report.Assemble`, which refuses a book running another strategy. A ticket is not in the interface
+  yet: its request and result types differ between strategies (5e will show what is shared). The old `internal/book` is now `strategy/wheel` (3c); block
   premium and breakevens moved there in step 5a, leaving `ledger` with legs and realized premium.
 - **Books** (`books/<book>/`) pick a strategy and its rules config; **accounts**
   (`config/accounts.json`) hold the data, with claims deciding which book owns what.
