@@ -117,8 +117,13 @@ type AccountLedger struct {
 type Input struct {
 	Account       string
 	AsOf          string // YYYY-MM-DD; contracts expiring before this date are treated as ended
-	CampaignStart string // legs opened before this are excluded from totals
-	Orders        []broker.Order
+	CampaignStart string // legs before this are excluded from totals: opened before it, or with CampaignByClose closed before it
+	// CampaignByClose filters by when a leg closed instead of when it opened: a leg
+	// counts if it closed on or after CampaignStart, and a leg still open always counts.
+	// A broker books realized P&L by close date, so a spread opened before the start and
+	// closed after it belongs to the campaign (item 6, step 5c; the wheel keeps open date).
+	CampaignByClose bool
+	Orders          []broker.Order
 	// HeldShares is the whole shares held per symbol. The wheel's Kind
 	// classification uses it to tell an acquisition put that expired without
 	// a recorded outcome from an income put. Optional.
@@ -214,7 +219,7 @@ func Build(in Input) (*AccountLedger, error) {
 	for i := range out.Legs {
 		l := &out.Legs[i]
 		l.Net = l.Credit.Sub(l.Debit)
-		l.PreCampaign = l.OpenedAt < in.CampaignStart
+		l.PreCampaign = preCampaign(*l, in)
 		opened, openCash := int64(0), decimal.Zero
 		for _, f := range l.Fills {
 			if f.Effect == "open" {
@@ -423,4 +428,13 @@ func fillsFromOrder(o broker.Order) ([]legFill, error) {
 		}
 	}
 	return out, nil
+}
+
+// preCampaign reports whether a leg falls before the campaign start: by open date
+// by default, by close date with Input.CampaignByClose (a leg still open is never before it).
+func preCampaign(l Leg, in Input) bool {
+	if in.CampaignByClose {
+		return l.End != EndOpen && l.ClosedAt < in.CampaignStart
+	}
+	return l.OpenedAt < in.CampaignStart
 }

@@ -18,3 +18,9 @@ const Spreads = "spreads"
 
 // Known lists every strategy id a book may name.
 func Known() []string { return []string{Wheel, Spreads} }
+
+// CampaignByClose reports whether a book running the strategy filters its legs by
+// close date against campaign_start. The wheel filters by open date (a block's premium
+// starts when its legs open); a spread is a position realized when it closes, which is
+// how the broker books it (Branon, 2026-12-02).
+func CampaignByClose(id string) bool { return id == Spreads }
