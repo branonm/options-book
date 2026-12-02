@@ -1,1 +1,1 @@
-{"data":{"positions":[]}}
+{"data":{"positions":[{"option_id":"opt-live-100","chain_symbol":"ZZZ","type":"short","quantity":"2.0000","average_price":"-275.0000","expiration_date":"2027-01-15","pending_buy_quantity":"2.0000"},{"option_id":"opt-live-98","chain_symbol":"ZZZ","type":"long","quantity":"2.0000","average_price":"210.0000","expiration_date":"2027-01-15","pending_buy_quantity":"0.0000"}]}}

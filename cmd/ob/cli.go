@@ -141,7 +141,7 @@ func runBook(args []string) error {
 	if err != nil {
 		return err
 	}
-	out, err := render.Splice(string(doc), b.String())
+	out, err := render.SpliceFor(cfg.Strategy, string(doc), b.String())
 	if err != nil {
 		return fmt.Errorf("%s: %w", into, err)
 	}

@@ -38,15 +38,16 @@ type Account struct {
 
 // Book is the spreads book at one moment.
 type Book struct {
-	AsOf     time.Time
-	Accounts []*Account
+	AsOf          time.Time
+	CampaignStart string // the book's campaign_start: legs that closed before it are not in it
+	Accounts      []*Account
 }
 
 // Assemble builds the book from a snapshot. It runs the generic ledger for each account, filtering
 // legs by close date against campaign_start (a broker books a spread's P&L when it closes), then
 // derives spreads and singles from the legs.
 func Assemble(cfg *config.Book, snap *snapshot.Snapshot, asOf time.Time) (*Book, error) {
-	bk := &Book{AsOf: asOf}
+	bk := &Book{AsOf: asOf, CampaignStart: cfg.CampaignStart}
 	for _, ac := range cfg.Accounts {
 		raw, ok := snap.Accounts[ac.Name]
 		if !ok {

@@ -1,0 +1,4 @@
+{"data":{"results":[
+{"quote":{"instrument_id":"opt-live-100","bid_price":"1.000000","ask_price":"1.100000","mark_price":"1.050000","implied_volatility":"0.250000","delta":"0.300000","open_interest":5000,"volume":100,"updated_at":"2026-11-10T21:00:00Z"}},
+{"quote":{"instrument_id":"opt-live-98","bid_price":"0.500000","ask_price":"0.600000","mark_price":"0.550000","implied_volatility":"0.250000","delta":"0.200000","open_interest":5000,"volume":100,"updated_at":"2026-11-10T21:00:00Z"}}
+]}}
