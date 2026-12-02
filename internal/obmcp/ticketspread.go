@@ -65,7 +65,13 @@ func (s *tools) ticketSpread(ctx context.Context, in TicketIn) (*mcp.CallToolRes
 
 	snapID, sealedAt := in.Snapshot, ""
 	if snapID == "" {
-		if snapID, sealedAt, err = store.LatestSealed(ctx, s.d.DB); err != nil {
+		// A snapshot is one book's pull: take the latest seal that holds this book's account, not the
+		// latest overall, which may be another book's.
+		var names []string
+		for _, a := range bc.Cfg.Accounts {
+			names = append(names, a.Name)
+		}
+		if snapID, sealedAt, err = store.LatestSealedFor(ctx, s.d.DB, names); err != nil {
 			return nil, Result{}, err
 		}
 	}
@@ -138,6 +144,14 @@ func (s *tools) ticketSpread(ctx context.Context, in TicketIn) (*mcp.CallToolRes
 		}
 	}
 
+	// The readings the ticket reports and never gates on (step 5f): daily closes for the underlying and for
+	// every open spread's underlying, stored like everything else this ticket read.
+	readingIn, readingGot, err := s.readingInputs(ctx, rc, bc, src, snapID, shortC.Root, asOf)
+	if err != nil {
+		return nil, Result{}, err
+	}
+	got = append(got, readingGot...)
+
 	// Each stored response the ticket read, once: both legs share the chain and the instruments page.
 	var shas []string
 	seen := map[string]bool{}
@@ -147,7 +161,7 @@ func (s *tools) ticketSpread(ctx context.Context, in TicketIn) (*mcp.CallToolRes
 			shas = append(shas, f.sha)
 		}
 	}
-	req := report.SpreadRequest{Account: in.Account, Short: optS, Long: optL, Qty: in.Qty, Limit: limit, LossTrigger: stated, Spot: spot, FetchedAt: quoteAt.UTC().Format(time.RFC3339)}
+	req := report.SpreadRequest{Account: in.Account, Short: optS, Long: optL, Qty: in.Qty, Limit: limit, LossTrigger: stated, Spot: spot, FetchedAt: quoteAt.UTC().Format(time.RFC3339), Readings: readingIn}
 	t, ex, err := report.SpreadTicket(bc.Cfg, bc.Spreads, at, asOf, req)
 	if err != nil {
 		return nil, Result{}, err

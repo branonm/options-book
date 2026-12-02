@@ -152,6 +152,9 @@ func (f *fakeRH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		props := map[string]map[string]any{
 			"get_option_chains":      {"chain_symbol": map[string]any{"type": "string"}},
 			"get_option_instruments": {"chain_symbol": map[string]any{"type": "string"}, "expiration_dates": map[string]any{"type": "array"}, "type": map[string]any{"type": "string"}},
+			"get_equity_historicals": {"symbols": map[string]any{"type": "array"}},
+			"get_indexes":            {"symbols": map[string]any{"type": "string"}},
+			"get_index_historicals":  {"instrument_ids": map[string]any{"type": []any{"null", "array"}}},
 		}
 		for _, n := range append(append(append([]string{}, rhmcp.Allowlist...), rhmcp.AdHoc...), "place_option_order", "cancel_option_order", "search") {
 			p := props[n]

@@ -23,6 +23,7 @@ type Proposal struct {
 	LossTrigger *decimal.Decimal // a stated cost-to-close per share, in place of the default multiple
 	Spot        *decimal.Decimal // the underlying's last price, when known
 	FetchedAt   string           // when the server fetched the quotes, if it did
+	Readings    *ReadingInputs   // daily closes for the readings, when the server fetched them
 }
 
 // LegQuote is one leg as the ticket saw it.
@@ -37,9 +38,6 @@ type LegQuote struct {
 	OI        int64           `json:"open_interest"`
 	QuoteTime string          `json:"quote_time"`
 }
-
-// notYet is what a reading the ticket reports but does not yet compute says.
-const notYet = "not computed yet (step 5f); judgment, not a coded gate"
 
 // Ticket is a fully evaluated spread proposal. Rejections are what stop it; Warnings do not.
 type Ticket struct {
@@ -78,9 +76,7 @@ type Ticket struct {
 	TriggerStated   bool             `json:"loss_trigger_stated"`
 
 	// Reported, never gated (decisions 5 and 6): each prints its number and says it is judgment.
-	IVOverRV    string `json:"iv_over_rv"`
-	MACD        string `json:"macd_histogram"`
-	Correlation string `json:"correlation_with_open_spreads"`
+	Readings Readings `json:"readings"`
 
 	Accepted   bool     `json:"accepted"`
 	Rejections []string `json:"rejections"`
@@ -97,7 +93,7 @@ func (t *Ticket) warn(f string, a ...any) { t.Warnings = append(t.Warnings, fmt.
 // position will carry. It never places anything.
 func (a *Account) Ticket(r *rules.SpreadsRules, asOf time.Time, p Proposal) *Ticket {
 	t := &Ticket{Account: a.Name, Kind: ticketlog.KindCreditSpread, Qty: p.Qty, Limit: p.Limit, TimeInForce: "gfd", FetchedAt: p.FetchedAt,
-		IVOverRV: notYet, MACD: notYet, Correlation: notYet, ProfitTargetTIF: r.ProfitTarget.TimeInForce}
+		ProfitTargetTIF: r.ProfitTarget.TimeInForce, Readings: Readings{Judgment: Judgment}}
 	if t.Qty == 0 {
 		t.Qty = 1
 	}
@@ -208,6 +204,8 @@ func (a *Account) Ticket(r *rules.SpreadsRules, asOf time.Time, p Proposal) *Tic
 			t.reject("the stated loss trigger %s is not on the tick", format2(t.LossTrigger))
 		}
 	}
+	t.Readings = computeReadings(r, p.Short, t.Underlying, p.Readings)
+	t.staleNote(asOf)
 	t.Accepted = len(t.Rejections) == 0
 	return t
 }

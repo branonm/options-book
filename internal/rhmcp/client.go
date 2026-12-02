@@ -55,6 +55,20 @@ var AdHoc = []string{
 	"get_index_historicals",
 }
 
+// TicketIndexReads are the two index reads a spread ticket may make besides the Allowlist (item 6,
+// step 5f, decision 25): the ticket reads an index's daily closes for its readings, and an index's
+// history takes an instrument id that get_indexes resolves from the symbol. Both are read-only GETs. They
+// are also on AdHoc for rh_read; fetch_snapshot never calls them.
+var TicketIndexReads = []string{"get_indexes", "get_index_historicals"}
+
+// TicketReads is every tool the ticket tool may call: the Allowlist and the two index reads.
+func TicketReads() []string {
+	return append(append([]string{}, Allowlist...), TicketIndexReads...)
+}
+
+// TicketAllowed reports whether the ticket tool may call the tool.
+func TicketAllowed(name string) bool { return slices.Contains(TicketReads(), name) }
+
 // MutatingPrefixes start the name of every Robinhood tool that can change
 // something (rhprobe listed 36). None may be on Allowlist.
 var MutatingPrefixes = []string{
@@ -65,6 +79,14 @@ var MutatingPrefixes = []string{
 func init() {
 	if err := CheckAllowlist(append(append([]string{}, Allowlist...), AdHoc...)); err != nil {
 		panic(err)
+	}
+	if err := CheckAllowlist(TicketIndexReads); err != nil {
+		panic(err)
+	}
+	for _, n := range TicketIndexReads {
+		if !slices.Contains(AdHoc, n) {
+			panic(n + " is a ticket read and must be callable by name")
+		}
 	}
 }
 

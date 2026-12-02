@@ -406,6 +406,10 @@ func (Decoder) RealizedPnL(name string, body []byte) (broker.RealizedPnL, error)
 }
 
 // Bars reads the data API's stock bars: {"bars":{"AAA":[{"t":..,"c":..}]}}.
+func (Decoder) Indexes(name string, body []byte) ([]broker.Index, error) {
+	return nil, fmt.Errorf("%s: Alpaca has no index lookup", name)
+}
+
 func (Decoder) Bars(name string, body []byte) ([]broker.BarSeries, error) {
 	var r struct {
 		Bars map[string][]struct {

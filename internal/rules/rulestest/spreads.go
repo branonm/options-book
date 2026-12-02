@@ -16,6 +16,7 @@ const SpreadsJSON = `{
   "wash_sale": {"rule": "example management", "lookback_days": 30},
   "construction": {"rule": "example construction", "min_credit_to_width": "0.20", "max_credit_to_width": "0.40", "min_width_for_ratio": "5"},
   "quote_window": {"rule": "example quote window", "timezone": "America/New_York", "open": "09:30", "close": "16:00", "exclude_opening_minutes": 10},
+  "readings": {"rule": "example readings", "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "realized_vol_days": 20, "correlation_days": 60, "history_days": 200},
   "cash_settled_symbols": ["IDX"]
 }
 `

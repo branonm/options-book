@@ -235,3 +235,14 @@ type Account struct {
 	State         string `json:"state"`
 	Deactivated   bool   `json:"deactivated"`
 }
+
+// IndexesResponse is get_indexes: the instrument id an index's history is asked for by.
+type IndexesResponse struct {
+	Data struct {
+		Indexes []struct {
+			ID     string `json:"id"`
+			Symbol string `json:"symbol"`
+			State  string `json:"state"`
+		} `json:"indexes"`
+	} `json:"data"`
+}
