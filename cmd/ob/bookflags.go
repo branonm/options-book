@@ -31,7 +31,7 @@ func (b *bookFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&b.rules, "rules", "", "a rules.json to use instead of the book's own")
 }
 
-func (b bookFlags) path(override, def string) string {
+func (b *bookFlags) path(override, def string) string {
 	if override != "" {
 		return override
 	}
@@ -39,14 +39,14 @@ func (b bookFlags) path(override, def string) string {
 }
 
 // loadConfig reads the book, joined with its accounts.
-func (b bookFlags) loadConfig() (*config.Book, error) {
+func (b *bookFlags) loadConfig() (*config.Book, error) {
 	cfg, err := config.LoadFiles(b.book, b.path(b.cfg, layout.BookFile(b.book)), b.path(b.accounts, layout.AccountsConfig))
 	return cfg, b.noBook(err, b.cfg)
 }
 
 // loadRules reads the book's rules. A spreads book has none to enforce until step
 // 5d: its rules.json is only checked, and the result is nil.
-func (b bookFlags) loadRules() (*rules.Rules, error) {
+func (b *bookFlags) loadRules() (*rules.Rules, error) {
 	path := b.path(b.rules, layout.RulesFile(b.book))
 	if cfg, err := b.loadConfig(); err == nil && cfg.Strategy == strategy.Spreads {
 		body, err := os.ReadFile(path)
@@ -61,7 +61,7 @@ func (b bookFlags) loadRules() (*rules.Rules, error) {
 
 // noBook says "no such book" when a book's own file is missing, instead of a bare
 // "no such file": the person typed a book name, so name the book.
-func (b bookFlags) noBook(err error, override string) error {
+func (b *bookFlags) noBook(err error, override string) error {
 	if err != nil && override == "" && errors.Is(err, fs.ErrNotExist) {
 		if _, derr := os.Stat(filepath.FromSlash(layout.BookDir(b.book))); derr != nil {
 			return fmt.Errorf("no book %q: %s does not exist", b.book, layout.BookDir(b.book))
