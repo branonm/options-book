@@ -1,5 +1,13 @@
 {
-  "_doc": "SYNTHETIC. A spreads book holds no number until step 5d reads it.",
+  "_doc": "SYNTHETIC EXAMPLE RULES for the test suite. Every value is an illustration; none is a recommendation.",
   "strategy": "spreads",
-  "status": "example: no Part C numbers encoded yet (item 6, step 5d)"
+  "status": "example",
+  "option_ticks": {"cutoff": "3.00", "below_cutoff": "0.01", "at_or_above_cutoff": "0.05"},
+  "profit_target": {"rule": "example entry gate", "fraction_of_credit": "0.50", "time_in_force": "gtc", "rounding": "up_to_tick"},
+  "loss_trigger": {"rule": "example exit", "multiple_of_credit": "2.00", "rounding": "up_to_tick"},
+  "max_risk": {"rule": 6, "per_position_cap": "0.10", "aggregate_cap": "0.25"},
+  "cooldown": {"rule": 5, "losses": 2, "within_sessions": 5, "single_loss_share_of_equity": "0.02", "freeze_sessions": 3},
+  "assignment_alert": {"rule": "example management", "within_days": 7},
+  "wash_sale": {"rule": "example management", "lookback_days": 30},
+  "cash_settled_symbols": ["IDX"]
 }

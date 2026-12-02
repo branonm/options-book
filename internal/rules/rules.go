@@ -20,11 +20,7 @@ type Rules struct {
 		TimeInForce    string          `json:"time_in_force"`
 		Rounding       string          `json:"rounding"`
 	} `json:"covered_call_closer"`
-	OptionTicks struct {
-		Cutoff          decimal.Decimal `json:"cutoff"`
-		BelowCutoff     decimal.Decimal `json:"below_cutoff"`
-		AtOrAboveCutoff decimal.Decimal `json:"at_or_above_cutoff"`
-	} `json:"option_ticks"`
+	OptionTicks    OptionTicks `json:"option_ticks"`
 	AcquisitionPut struct {
 		Rule          int  `json:"rule"`
 		CloserAllowed bool `json:"closer_allowed"`
@@ -159,24 +155,52 @@ func Parse(path string, b []byte) (*Rules, error) {
 	return &r, nil
 }
 
-// Tick returns the option price increment that applies at price p.
-func (r *Rules) Tick(p decimal.Decimal) decimal.Decimal {
-	if p.LessThan(r.OptionTicks.Cutoff) {
-		return r.OptionTicks.BelowCutoff
-	}
-	return r.OptionTicks.AtOrAboveCutoff
+// OptionTicks is the table of option price increments: one below a cutoff price,
+// another at or above it.
+type OptionTicks struct {
+	Cutoff          decimal.Decimal `json:"cutoff"`
+	BelowCutoff     decimal.Decimal `json:"below_cutoff"`
+	AtOrAboveCutoff decimal.Decimal `json:"at_or_above_cutoff"`
 }
+
+// Valid reports whether every value is positive.
+func (t OptionTicks) Valid() bool {
+	return t.Cutoff.IsPositive() && t.BelowCutoff.IsPositive() && t.AtOrAboveCutoff.IsPositive()
+}
+
+// Tick returns the increment that applies at price p.
+func (t OptionTicks) Tick(p decimal.Decimal) decimal.Decimal {
+	if p.LessThan(t.Cutoff) {
+		return t.BelowCutoff
+	}
+	return t.AtOrAboveCutoff
+}
+
+// Round rounds p to a tick with the given mode: "up_to_tick" (never below p) or
+// "nearest_tick_half_up". The tick is chosen from the unrounded price.
+func (t OptionTicks) Round(p decimal.Decimal, mode string) decimal.Decimal {
+	tick := t.Tick(p)
+	q := p.Div(tick)
+	if mode == RoundUpToTick {
+		return q.Ceil().Mul(tick)
+	}
+	return q.Round(0).Mul(tick)
+}
+
+// The rounding modes a rules file may name.
+const (
+	RoundUpToTick    = "up_to_tick"
+	RoundNearestTick = "nearest_tick_half_up"
+)
+
+// Tick returns the option price increment that applies at price p.
+func (r *Rules) Tick(p decimal.Decimal) decimal.Decimal { return r.OptionTicks.Tick(p) }
 
 // RoundToTick rounds a closer price to the option tick using the configured
 // rounding: "up_to_tick" (never below p, so the profit target is a ceiling)
 // or "nearest_tick_half_up". The tick is chosen from the unrounded price.
 func (r *Rules) RoundToTick(p decimal.Decimal) decimal.Decimal {
-	t := r.Tick(p)
-	q := p.Div(t)
-	if r.CoveredCallCloser.Rounding == "up_to_tick" {
-		return q.Ceil().Mul(t)
-	}
-	return q.Round(0).Mul(t)
+	return r.OptionTicks.Round(p, r.CoveredCallCloser.Rounding)
 }
 
 // ConcentrationCap limits the share of a pool's (and the book's) invested equity

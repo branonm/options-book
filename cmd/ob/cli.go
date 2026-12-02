@@ -50,7 +50,7 @@ func runLedger(args []string) error {
 
 func runCheckin(args []string) (int, error) {
 	c := flags("checkin", args, nil)
-	r, err := c.loadRules()
+	r, err := c.loadStrategyRules()
 	if err != nil {
 		return 0, err
 	}
@@ -109,7 +109,7 @@ func runBook(args []string) error {
 		fs.StringVar(&into, "into", "", "splice the generated section into this Markdown file, between its BEGIN/END GENERATED markers")
 		fs.BoolVar(&write, "write", false, "splice it into the book's own document (book.json's doc), instead of --into FILE")
 	})
-	r, err := c.loadRules()
+	r, err := c.loadStrategyRules()
 	if err != nil {
 		return err
 	}

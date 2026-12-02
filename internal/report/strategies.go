@@ -19,7 +19,8 @@ import (
 // strategies maps a book's strategy id to its implementation. It lives here,
 // above the model and the renderer, because a strategy's Render needs both.
 var strategies = map[string]api.Strategy{
-	strategy.Wheel: wheelStrategy{},
+	strategy.Wheel:   wheelStrategy{},
+	strategy.Spreads: spreadsStrategy{},
 }
 
 // wheelStrategy is the wheel's api.Strategy: the model and checks are
@@ -36,8 +37,32 @@ func (wheelStrategy) Assemble(cfg *config.Book, snap *snapshot.Snapshot, asOf ti
 	return bk, nil
 }
 
-func (wheelStrategy) Checkin(w io.Writer, v api.View, r *rules.Rules, asOf time.Time, rep api.Report, asJSON bool) error {
-	bk := v.(*wheel.Book)
+// wheelParts is the wheel's book and rules out of the interface's opaque values.
+func wheelParts(v api.View, r api.Rules) (*wheel.Book, *rules.Rules, error) {
+	bk, ok := v.(*wheel.Book)
+	if !ok {
+		return nil, nil, fmt.Errorf("the wheel was handed a %T, not a *wheel.Book", v)
+	}
+	wr, ok := r.(*rules.Rules)
+	if !ok || wr == nil {
+		return nil, nil, fmt.Errorf("the wheel needs its rules.json (a *rules.Rules), got %T", r)
+	}
+	return bk, wr, nil
+}
+
+func (wheelStrategy) Check(v api.View, r api.Rules) (api.Report, error) {
+	bk, wr, err := wheelParts(v, r)
+	if err != nil {
+		return api.Report{}, err
+	}
+	return bk.Check(wr), nil
+}
+
+func (wheelStrategy) Checkin(w io.Writer, v api.View, r api.Rules, asOf time.Time, rep api.Report, asJSON bool) error {
+	bk, wr, err := wheelParts(v, r)
+	if err != nil {
+		return err
+	}
 	if asJSON {
 		return emit(w, struct {
 			AsOf   string       `json:"as_of"`
@@ -45,14 +70,18 @@ func (wheelStrategy) Checkin(w io.Writer, v api.View, r *rules.Rules, asOf time.
 			Ladder []wheel.Rung `json:"ladder"`
 		}{day(asOf), rep, bk.Ladder()})
 	}
-	printCheckin(w, day(asOf), r, bk, rep)
+	printCheckin(w, day(asOf), wr, bk, rep)
 	return nil
 }
 
-func (wheelStrategy) Render(w io.Writer, v api.View, r *rules.Rules, rep api.Report, snapshotDir string) error {
+func (wheelStrategy) Render(w io.Writer, v api.View, r api.Rules, rep api.Report, snapshotDir string) error {
+	bk, wr, err := wheelParts(v, r)
+	if err != nil {
+		return err
+	}
 	var b strings.Builder
-	render.WheelBook(&b, v.(*wheel.Book), r, rep, snapshotDir)
-	_, err := io.WriteString(w, b.String())
+	render.WheelBook(&b, bk, wr, rep, snapshotDir)
+	_, err = io.WriteString(w, b.String())
 	return err
 }
 

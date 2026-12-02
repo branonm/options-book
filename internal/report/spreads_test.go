@@ -2,6 +2,7 @@ package report
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,6 +47,22 @@ func TestSpreadsBookLoads(t *testing.T) {
 	if _, err := rules.Load(b); err == nil {
 		t.Error("the wheel's rules loader accepted a spreads rules.json")
 	}
+	if sr := spreadsRules(t); sr.Legacy || !sr.IsCashSettled("IDX") {
+		t.Errorf("the fixture's spreads rules: %+v", sr)
+	}
+}
+
+func spreadsRules(t *testing.T) *rules.SpreadsRules {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "spreads", "books", "spread-book", "rules.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr, err := rules.ParseSpreads("rules.json", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sr
 }
 
 func TestSpreadsReconcileThroughTheGenericLedger(t *testing.T) {
@@ -70,14 +87,35 @@ func TestSpreadsReconcileThroughTheGenericLedger(t *testing.T) {
 	}
 }
 
-// A spreads book has no implementation of check-in until 5d, and the wheel's own commands
-// refuse it rather than reading its orders as wheel legs.
-func TestSpreadsBookRefusedByTheWheelsCommands(t *testing.T) {
+// A spreads book checks in through its own strategy, and the wheel's own commands refuse it rather
+// than reading its orders as wheel legs.
+func TestSpreadsCheckinAndTheWheelsCommands(t *testing.T) {
 	cfg, at := spreadsFixture(t)
 	asOf := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
 	var b bytes.Buffer
-	if _, err := Checkin(&b, cfg, nil, at, asOf, false); err == nil || !strings.Contains(err.Error(), `no implementation for strategy "spreads"`) {
-		t.Errorf("checkin: %v", err)
+	code, err := Checkin(&b, cfg, spreadsRules(t), at, asOf, false)
+	if err != nil || code != 0 {
+		t.Fatalf("checkin: code %d, err %v\n%s", code, err, b.String())
+	}
+	for _, want := range []string{"# Spreads check-in as of 2026-11-10", "0 defects", "## Open spreads", "none"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("check-in lacks %q:\n%s", want, b.String())
+		}
+	}
+	// Rules that are not the spreads' are refused by name, and so is a rules.json with no numbers yet.
+	if _, err := Checkin(&b, cfg, nil, at, asOf, false); err == nil || !strings.Contains(err.Error(), "needs its rules.json") {
+		t.Errorf("no rules: %v", err)
+	}
+	legacy, err := rules.ParseSpreads("rules.json", []byte(`{"strategy":"spreads","status":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Checkin(&b, cfg, legacy, at, asOf, false); err == nil || !strings.Contains(err.Error(), "holds no numbers yet") {
+		t.Errorf("legacy rules: %v", err)
+	}
+	// The live doc is stage 2: until then the command says so.
+	if err := Book(&b, cfg, spreadsRules(t), at, asOf, "x"); err == nil || !strings.Contains(err.Error(), "not built yet") {
+		t.Errorf("book: %v", err)
 	}
 	if err := Ledger(&b, cfg, at, asOf, "", false); err == nil {
 		t.Error("the wheel's ledger command accepted a spreads book")

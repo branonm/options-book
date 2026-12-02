@@ -15,6 +15,7 @@ import (
 	"github.com/branonm/options-book/internal/layout"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/strategy"
+	"github.com/branonm/options-book/internal/strategy/api"
 )
 
 type bookFlags struct {
@@ -68,4 +69,27 @@ func (b *bookFlags) noBook(err error, override string) error {
 		}
 	}
 	return err
+}
+
+// loadStrategyRules reads the book's rules in the form its strategy takes them: the wheel's
+// *rules.Rules, or a spreads book's *rules.SpreadsRules (a legacy file with no numbers loads flagged
+// as such, and the spreads checks refuse it by name).
+func (b *bookFlags) loadStrategyRules() (api.Rules, error) {
+	if cfg, err := b.loadConfig(); err == nil && cfg.Strategy == strategy.Spreads {
+		path := b.path(b.rules, layout.RulesFile(b.book))
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return nil, b.noBook(err, b.rules)
+		}
+		sr, err := rules.ParseSpreads(path, body)
+		if err != nil {
+			return nil, err
+		}
+		return sr, nil
+	}
+	r, err := b.loadRules()
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }

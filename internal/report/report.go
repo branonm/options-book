@@ -35,6 +35,7 @@ import (
 	"github.com/branonm/options-book/internal/reconcile"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
+	"github.com/branonm/options-book/internal/strategy/api"
 	"github.com/branonm/options-book/internal/strategy/wheel"
 )
 
@@ -118,12 +119,15 @@ func Ledger(w io.Writer, cfg *config.Book, at snapshot.At, asOf time.Time, only 
 
 // Checkin prints defects, alerts, closers, premium, concentration shares and the
 // ladder. Exit code 1 when there is any defect.
-func Checkin(w io.Writer, cfg *config.Book, r *rules.Rules, at snapshot.At, asOf time.Time, asJSON bool) (int, error) {
+func Checkin(w io.Writer, cfg *config.Book, r api.Rules, at snapshot.At, asOf time.Time, asJSON bool) (int, error) {
 	_, s, v, err := assembleView(cfg, at, asOf)
 	if err != nil {
 		return 0, err
 	}
-	rep := v.Check(r)
+	rep, err := s.Check(v, r)
+	if err != nil {
+		return 0, err
+	}
 	if err := s.Checkin(w, v, r, asOf, rep, asJSON); err != nil {
 		return 0, err
 	}
@@ -356,12 +360,16 @@ func printTicket(out io.Writer, t *wheel.Ticket) {
 
 // Book renders the generated wheel-book tables. label names the snapshot in
 // the provenance line; it is "snapshots/<id>" from any store.
-func Book(w io.Writer, cfg *config.Book, r *rules.Rules, at snapshot.At, asOf time.Time, label string) error {
+func Book(w io.Writer, cfg *config.Book, r api.Rules, at snapshot.At, asOf time.Time, label string) error {
 	_, s, v, err := assembleView(cfg, at, asOf)
 	if err != nil {
 		return err
 	}
-	return s.Render(w, v, r, v.Check(r), label)
+	rep, err := s.Check(v, r)
+	if err != nil {
+		return err
+	}
+	return s.Render(w, v, r, rep, label)
 }
 
 // CheckOrder requires from to be strictly earlier than to, using the same id

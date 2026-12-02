@@ -33,6 +33,7 @@ import (
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store"
+	"github.com/branonm/options-book/internal/strategy/api"
 )
 
 // Deps is everything the tools need.
@@ -41,9 +42,12 @@ import (
 type BookConfig struct {
 	Name string
 	Cfg  *config.Book
-	// Rules are the wheel's numbers. Nil for a book whose strategy has none yet (a
-	// spreads book, until step 5d); a wheel-only tool refuses such a book (WheelRules).
-	Rules    *rules.Rules
+	// Rules are the wheel's numbers. Nil for a book that runs another strategy; a
+	// wheel-only tool refuses such a book (WheelRules).
+	Rules *rules.Rules
+	// Spreads are a spreads book's numbers (item 6, step 5d); nil for any other book. A
+	// legacy rules.json (no numbers yet) loads with Spreads.Legacy set.
+	Spreads  *rules.SpreadsRules
 	BookSHA  string // sha256 of the book.json in force
 	RulesSHA string // sha256 of the rules.json in force
 	// AccountsSHA is the sha256 of the accounts.json this book was resolved
@@ -281,7 +285,7 @@ func (s *tools) checkin(ctx context.Context, _ *mcp.CallToolRequest, in Snapshot
 		if err != nil {
 			return 0, err
 		}
-		return report.Checkin(w, bk.Cfg, bk.Rules, at, asOf, in.JSON)
+		return report.Checkin(w, bk.Cfg, bk.StrategyRules(), at, asOf, in.JSON)
 	})
 }
 
@@ -301,7 +305,7 @@ func (s *tools) book(ctx context.Context, _ *mcp.CallToolRequest, in BookIn) (*m
 		if err != nil {
 			return 0, err
 		}
-		return 0, report.Book(w, bk.Cfg, bk.Rules, at, asOf, at.Dir)
+		return 0, report.Book(w, bk.Cfg, bk.StrategyRules(), at, asOf, at.Dir)
 	})
 }
 
@@ -504,4 +508,13 @@ func (bc *BookConfig) WheelRules(tool string) (*rules.Rules, error) {
 		return nil, fmt.Errorf("%s is the wheel's: book %s runs the %s strategy, which has no wheel rules", tool, bc.Name, bc.Cfg.Strategy)
 	}
 	return bc.Rules, nil
+}
+
+// StrategyRules is the book's numbers as its strategy takes them, for the commands every
+// strategy shares (check-in, the book's tables): the wheel's rules or the spreads'.
+func (bc *BookConfig) StrategyRules() api.Rules {
+	if bc.Spreads != nil {
+		return bc.Spreads
+	}
+	return bc.Rules
 }

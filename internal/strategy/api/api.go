@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/branonm/options-book/internal/config"
-	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
 )
 
@@ -65,11 +64,13 @@ func (r *Report) Add(fs []Finding, passed int) {
 	r.Passed += passed
 }
 
-// View is one book at one moment, built by a strategy from a snapshot.
-type View interface {
-	// Check runs every check the strategy has against the view.
-	Check(r *rules.Rules) Report
-}
+// View is one book at one moment, built by a strategy from a snapshot. Its type is the
+// strategy's own (the wheel's Book, the spreads' Book); the interface only names it.
+type View interface{}
+
+// Rules are a strategy's numbers: the wheel's *rules.Rules, the spreads' *rules.SpreadsRules.
+// Each strategy checks the type it is handed and refuses another.
+type Rules interface{}
 
 // Strategy is one way of running a book. A book's book.json names it.
 type Strategy interface {
@@ -77,10 +78,12 @@ type Strategy interface {
 	ID() string
 	// Assemble builds the book's view from a loaded snapshot as of asOf.
 	Assemble(cfg *config.Book, snap *snapshot.Snapshot, asOf time.Time) (View, error)
+	// Check runs every check the strategy has against the view.
+	Check(v View, r Rules) (Report, error)
 	// Checkin writes the check-in for a view and its report, as text or JSON.
 	// The exit code is the caller's: 1 when rep has defects.
-	Checkin(w io.Writer, v View, r *rules.Rules, asOf time.Time, rep Report, asJSON bool) error
+	Checkin(w io.Writer, v View, r Rules, asOf time.Time, rep Report, asJSON bool) error
 	// Render writes the book's generated live-doc tables. snapshotDir names the
 	// snapshot in the provenance line.
-	Render(w io.Writer, v View, r *rules.Rules, rep Report, snapshotDir string) error
+	Render(w io.Writer, v View, r Rules, rep Report, snapshotDir string) error
 }

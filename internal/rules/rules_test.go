@@ -90,20 +90,3 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		}
 	}
 }
-
-func TestParseSpreadsHoldsNoNumbers(t *testing.T) {
-	good := `{"_doc":"x","strategy":"spreads","status":"no Part C numbers yet"}`
-	if _, err := ParseSpreads("rules.json", []byte(good)); err != nil {
-		t.Fatalf("good file: %v", err)
-	}
-	for name, body := range map[string]string{
-		"a number the strategy does not read yet": `{"strategy":"spreads","status":"x","loss_trigger":"1.5"}`,
-		"the wrong strategy":                      `{"strategy":"wheel","status":"x"}`,
-		"no status":                               `{"strategy":"spreads"}`,
-		"not json":                                `{`,
-	} {
-		if _, err := ParseSpreads("rules.json", []byte(body)); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-}
