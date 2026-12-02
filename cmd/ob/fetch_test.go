@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,7 +31,9 @@ type fakeRH struct {
 	snap  fs.FS // snapshots/<id>
 	mu    sync.Mutex
 	calls []string
-	fail  string // a tool to answer with isError
+	// orderQueries are the arguments of every get_option_orders call.
+	orderQueries []map[string]any
+	fail         string // a tool to answer with isError
 }
 
 // bbbCallID is the synthetic BBB $85c 2026-03-20, saved in snapshot 2026-02-13 for a ticket.
@@ -69,8 +72,14 @@ func (f *fakeRH) body(tool string, args map[string]any) (string, bool) {
 	case "get_accounts":
 		return fakeGetAccounts()
 	case "get_option_orders":
+		f.mu.Lock()
+		f.orderQueries = append(f.orderQueries, args)
+		f.mu.Unlock()
 		a := f.acct(args)
 		switch {
+		case args["created_at_gte"] == nil && args["state"] == nil && args["order_id"] == nil:
+			// No filter: the first, full pull of an account whose order log is empty.
+			return read(a + "/orders_pull/full_p1.json"), false
 		case args["created_at_gte"] != nil:
 			return read(a + "/orders_pull/window_p1.json"), false
 		case args["state"] == "confirmed":
@@ -477,4 +486,76 @@ func TestRecommendTool(t *testing.T) {
 	if o := callTool(t, cs, "recommend", map[string]any{"symbol": "ZZZ", "snapshot": "2026-02-13"}); !o.isError || !strings.Contains(o.text, "holds ZZZ") {
 		t.Errorf("ZZZ: %v %s", o.isError, o.text)
 	}
+}
+
+// An account whose order log is empty is pulled in full: one unfiltered
+// get_option_orders per account, every page, recorded as a full history. The result is
+// the file run's: checkin, ledger and book through the server equal the CLI's on the
+// same snapshot. (It used to refuse: "its first, full pull is done by hand".)
+func TestFetchSnapshotFirstPullIsFull(t *testing.T) {
+	ctx := context.Background()
+	cs, db, f := fetchSession(t, emptyRepo(t), "2026-02-06")
+	out := callTool(t, cs, "fetch_snapshot", map[string]any{"snapshot": "2026-02-06", "note": "first pull"})
+	if out.isError {
+		t.Fatalf("fetch_snapshot on an empty store: %s", out.text)
+	}
+	for _, want := range []string{"the order log was never observed, so this is a full history pull", "Sealed snapshot 2026-02-06"} {
+		if !strings.Contains(out.text, want) {
+			t.Errorf("report lacks %q:\n%s", want, out.text)
+		}
+	}
+	if strings.Contains(out.text, "window_p1") || strings.Contains(out.text, "open_p1") {
+		t.Errorf("a full pull also made the incremental queries:\n%s", out.text)
+	}
+	var unfiltered, filtered int
+	for _, c := range f.orderQueries {
+		if c["created_at_gte"] == nil && c["state"] == nil && c["order_id"] == nil {
+			unfiltered++
+		} else {
+			filtered++
+		}
+	}
+	if unfiltered != 2 || filtered != 0 {
+		t.Errorf("get_option_orders: %d unfiltered, %d filtered; want one unfiltered per account (2) and none filtered", unfiltered, filtered)
+	}
+	if ok, _ := store.IsSealed(ctx, db, "2026-02-06"); !ok {
+		t.Error("the snapshot was not sealed")
+	}
+	for _, c := range []struct {
+		tool string
+		run  func([]string) (int, error)
+	}{{"checkin", runCheckin}, {"ledger", noCode(runLedger)}, {"book", noCode(runBook)}} {
+		o := cli(t, c.run, "--snapshot", "snapshots/2026-02-06")
+		got := callTool(t, cs, c.tool, map[string]any{"snapshot": "2026-02-06"})
+		if o.err != nil || got.isError || got.text != o.text || got.exitCode != o.code {
+			t.Errorf("%s 2026-02-06 by a first full pull differs from the file run", c.tool)
+			t.Logf("--- file run (exit %d, err %v):\n%s\n--- server (exit %d, isError %v):\n%s", o.code, o.err, o.text, got.exitCode, got.isError, got.text)
+		}
+	}
+}
+
+// emptyRepo is a repo with no snapshot and no order log: the state before a first pull.
+func emptyRepo(t *testing.T) fs.FS {
+	t.Helper()
+	dir := func() *fstest.MapFile { return &fstest.MapFile{Mode: fs.ModeDir | 0o755} }
+	// Expiration outcomes are recorded apart from any pull (record_expiration), so a first
+	// pull does not bring them: they are the repo's, as for the file run it is compared with.
+	exp, err := os.ReadFile("history/expirations.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := fstest.MapFS{"snapshots": dir(), "history": dir(), "history/expirations.json": {Data: exp}}
+	// The bars an outcome cites come with it.
+	bars, err := os.ReadDir("history/bars")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range bars {
+		data, err := os.ReadFile("history/bars/" + b.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo["history/bars/"+b.Name()] = &fstest.MapFile{Data: data}
+	}
+	return repo
 }
