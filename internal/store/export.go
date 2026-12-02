@@ -92,7 +92,7 @@ func ImportExport(ctx context.Context, db DB, fsys fs.FS) error {
 			return fmt.Errorf("%s: not part of an export", e.Name())
 		}
 	}
-	order := []string{CRawResponse, COrderVersion, CExpiration, CMember, COrderPos, CSnapshot, CSeal, CRun}
+	order := []string{CRawResponse, COrderVersion, CExpiration, CTicket, CMember, COrderPos, CSnapshot, CSeal, CRun}
 	for _, coll := range order {
 		items, err := readExport(fsys, coll)
 		if err != nil {

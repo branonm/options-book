@@ -63,6 +63,7 @@ const (
 // Fixed paths from the repo root.
 const (
 	Expirations    = HistoryDir + "/" + ExpirationsFile
+	Tickets        = HistoryDir + "/tickets.json" // accepted spread tickets (item 6, step 5e)
 	AccountsConfig = ConfigDir + "/accounts.json"
 )
 

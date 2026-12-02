@@ -90,3 +90,35 @@ func TestParseSpreadsAcceptsTheLegacyStub(t *testing.T) {
 		}
 	}
 }
+
+// The entry ticket's two sections are optional, so a release that reads them can precede the bucket edit that adds
+// them; once present they must be complete.
+func TestParseSpreadsConstructionAndQuoteWindowAreOptionalButStrict(t *testing.T) {
+	full, err := rules.ParseSpreads("rules.json", []byte(rulestest.SpreadsJSON))
+	if err != nil || full.Construction == nil || full.QuoteWindow == nil {
+		t.Fatalf("the example: %+v %v", full, err)
+	}
+	if !full.Construction.MinCreditToWidth.Equal(dec("0.20")) || full.QuoteWindow.Timezone != "America/New_York" {
+		t.Errorf("sections: %+v %+v", full.Construction, full.QuoteWindow)
+	}
+	// Absent: the file loads (the form the bucket holds before the edit), and the sections are nil.
+	cut := rulestest.SpreadsJSON
+	i, j := strings.Index(cut, `  "construction"`), strings.Index(cut, `  "cash_settled_symbols"`)
+	without := cut[:i] + cut[j:]
+	r, err := rules.ParseSpreads("rules.json", []byte(without))
+	if err != nil || r.Construction != nil || r.QuoteWindow != nil || r.Legacy {
+		t.Fatalf("without the sections: %+v %v", r, err)
+	}
+	for name, c := range map[string]struct{ old, new string }{
+		"a band that is not a band":  {`"max_credit_to_width": "0.40"`, `"max_credit_to_width": "0.10"`},
+		"a band over 100%":           {`"max_credit_to_width": "0.40"`, `"max_credit_to_width": "1.50"`},
+		"no minimum width":           {`"min_width_for_ratio": "5"`, `"min_width_for_ratio": "0"`},
+		"no timezone":                {`"timezone": "America/New_York"`, `"timezone": ""`},
+		"a timezone that is not one": {`"timezone": "America/New_York"`, `"timezone": "Mars/Olympus"`},
+		"a field no check reads":     {`"exclude_opening_minutes": 10`, `"exclude_opening_minutes": 10, "note": "x"`},
+	} {
+		if _, err := rules.ParseSpreads("rules.json", []byte(strings.Replace(rulestest.SpreadsJSON, c.old, c.new, 1))); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

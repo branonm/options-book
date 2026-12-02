@@ -399,6 +399,13 @@ type AccountInfo struct {
 // cash-secured put: level 2 or above, on an active account, of any type.
 func (a AccountInfo) AllowsSingleLeg() bool { return a.Active && a.OptionLevel >= 2 }
 
+// AllowsSpreads reports whether the account may open a spread: option level 3 or above, on an
+// active account that is not a cash account (a spread needs margin or limited margin; item 6,
+// step 5 decision 9, addendum B).
+func (a AccountInfo) AllowsSpreads() bool {
+	return a.Active && a.OptionLevel >= 3 && a.Type != "cash"
+}
+
 // AccountDecoder is the optional capability that reads a broker's account
 // list. An adapter without one leaves the ticket's ability line "not verified".
 type AccountDecoder interface {

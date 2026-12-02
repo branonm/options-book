@@ -1,0 +1,31 @@
+{
+  "_doc": "Spread tickets that were accepted: what was proposed, the exits it set and the loss trigger it recorded. Append-only; written by the `ticket` tool when a credit spread is accepted.",
+  "tickets": [
+    {
+      "id": "margin|00000001",
+      "account": "margin",
+      "kind": "credit_spread",
+      "created_at": "2026-11-03T14:30:00Z",
+      "underlying": "ZZZ",
+      "short_contract": "ZZZ $100p 2027-01-15",
+      "long_contract": "ZZZ $98p 2027-01-15",
+      "short_option_id": "opt-live-100",
+      "long_option_id": "opt-live-98",
+      "qty": 2,
+      "limit": "0.65",
+      "credit": "130",
+      "time_in_force": "gfd",
+      "profit_target": "0.33",
+      "profit_target_tif": "gtc",
+      "loss_trigger": "1.30",
+      "loss_trigger_stated": false,
+      "modes": [
+        "browser",
+        "manual"
+      ],
+      "input_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ]
+    }
+  ]
+}

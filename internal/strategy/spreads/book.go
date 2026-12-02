@@ -10,6 +10,7 @@ import (
 	"github.com/branonm/options-book/internal/config"
 	"github.com/branonm/options-book/internal/ledger"
 	"github.com/branonm/options-book/internal/snapshot"
+	"github.com/branonm/options-book/internal/ticketlog"
 )
 
 // Account is one brokerage account's spreads, with what its checks read from the snapshot.
@@ -29,6 +30,7 @@ type Account struct {
 	HasBuyingPower bool
 
 	positions  []broker.OptionPosition
+	tickets    []ticketlog.Record // the account's accepted spread tickets, oldest first
 	openOrders []broker.Order
 	quotes     map[string]broker.OptionQuote
 	// Inputs the snapshot may lack, so some checks cannot run.
@@ -64,6 +66,7 @@ func Assemble(cfg *config.Book, snap *snapshot.Snapshot, asOf time.Time) (*Book,
 			positions: raw.OptionPositions, quotes: snap.OptionQuotes,
 			openOrdersKnown: raw.OrdersAllStates, positionsKnown: raw.HasPositions}
 		a.Spreads, a.Singles = build(l)
+		a.tickets = ticketlog.For(snap.Tickets, ac.Name)
 		for _, o := range raw.Orders {
 			if o.IsOpen() {
 				a.openOrders = append(a.openOrders, o)
