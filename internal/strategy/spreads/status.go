@@ -9,6 +9,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/branonm/options-book/internal/rules"
+	"github.com/branonm/options-book/internal/ticketlog"
 )
 
 // CloseCost is the cost to close a spread per share at the legs' mid and at their natural prices.
@@ -130,4 +131,39 @@ func (s *Spread) DTE(asOf time.Time) int {
 		}
 	}
 	return best
+}
+
+// TicketFor is the accepted ticket a spread was opened under: the latest one for this account, for the
+// same two contracts, made before the opening order (decision 22). A ticket made after the order cannot
+// have set its exits, and one for other contracts says nothing about it.
+func (a *Account) TicketFor(s *Spread) (ticketlog.Record, bool) {
+	short, long, _, ok := s.Vertical()
+	if !ok {
+		return ticketlog.Record{}, false
+	}
+	opened, err := time.Parse(time.RFC3339Nano, short.OpenedAtT)
+	if err != nil {
+		return ticketlog.Record{}, false
+	}
+	var best ticketlog.Record
+	found := false
+	for _, t := range a.tickets {
+		made, err := time.Parse(time.RFC3339Nano, t.CreatedAt)
+		if err != nil || !made.Before(opened) {
+			continue
+		}
+		if t.ShortContract == short.Key.String() && t.LongContract == long.Key.String() {
+			best, found = t, true // oldest first, so the last match is the latest
+		}
+	}
+	return best, found
+}
+
+// Trigger is the cost to close, per share, at which closing the spread is mandatory: the one its ticket
+// recorded, or, when no ticket did, the rules' default multiple of the credit. recorded says which.
+func (a *Account) Trigger(s *Spread, r *rules.SpreadsRules, credit decimal.Decimal) (price decimal.Decimal, recorded bool) {
+	if t, ok := a.TicketFor(s); ok {
+		return t.LossTrigger, true
+	}
+	return r.LossTriggerPrice(credit), false
 }

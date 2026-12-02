@@ -73,7 +73,13 @@ func openSpreads(p printer, bk *spreads.Book, r *rules.SpreadsRules) {
 				maxLoss = format.USD(ml)
 			}
 			if credit.IsPositive() {
-				target, trigger = format.Price(r.ProfitTargetPrice(credit)), format.Price(r.LossTriggerPrice(credit))
+				target = format.Price(r.ProfitTargetPrice(credit))
+				// The trigger the spread's ticket recorded; with none, the default multiple, marked as such.
+				if trig, recorded := a.Trigger(s, r, credit); recorded {
+					trigger = format.Price(trig)
+				} else {
+					trigger = format.Price(trig) + " (default)"
+				}
 			}
 			mid, natural := "n/a", "n/a"
 			if m, n, ok := a.CloseCost(s); ok {

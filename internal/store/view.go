@@ -64,6 +64,9 @@ func (r *reader) load() error {
 	if err := r.loadLogs(); err != nil {
 		return err
 	}
+	if err := r.loadTickets(); err != nil {
+		return err
+	}
 	if err := r.loadExpirations(); err != nil {
 		return err
 	}

@@ -21,10 +21,12 @@ const (
 	COrderVersion = "order_version"
 	CExpiration   = "expiration_outcome"
 	CRun          = "run"
+	// CTicket holds accepted spread tickets (item 6, step 5e; addendum C), create-only.
+	CTicket = "ticket"
 )
 
 // Collections lists every top-level collection, in export order.
-var Collections = []string{CRawResponse, CSnapshot, CMember, CSeal, COrderPos, COrderVersion, CExpiration, CRun}
+var Collections = []string{CRawResponse, CSnapshot, CMember, CSeal, COrderPos, COrderVersion, CExpiration, CRun, CTicket}
 
 // ChunkBytes is the most body bytes one chunk document holds (spec: 512 KiB).
 const ChunkBytes = 512 << 10

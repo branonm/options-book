@@ -34,6 +34,9 @@ type fakeRH struct {
 	// orderQueries are the arguments of every get_option_orders call.
 	orderQueries []map[string]any
 	fail         string // a tool to answer with isError
+	// custom, when set, answers a call first: (body, isError, handled). A test serving its own
+	// responses sets it; the saved-snapshot answers are the default.
+	custom func(tool string, args map[string]any) (string, bool, bool)
 }
 
 // bbbCallID is the synthetic BBB $85c 2026-03-20, saved in snapshot 2026-02-13 for a ticket.
@@ -64,6 +67,11 @@ func (f *fakeRH) body(tool string, args map[string]any) (string, bool) {
 			f.t.Errorf("%s %v: no saved body %s", tool, args, p)
 		}
 		return string(b)
+	}
+	if f.custom != nil {
+		if body, isErr, ok := f.custom(tool, args); ok {
+			return body, isErr
+		}
 	}
 	if tool == f.fail {
 		return "rate limited", true

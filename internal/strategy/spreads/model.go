@@ -33,6 +33,7 @@ type Lot struct {
 	OptionID  string
 	Long      bool
 	OpenedAt  string          // YYYY-MM-DD of the opening fill
+	OpenedAtT string          // the opening fill's own time, as the broker gave it
 	Qty       int64           // contracts opened
 	Closed    int64           // contracts closed against it, by an order or by expiring
 	OpenCash  decimal.Decimal // cash of the opening fill: credit +, debit −
@@ -226,7 +227,7 @@ func lotsOf(leg ledger.Leg) []*Lot {
 			continue
 		}
 		lots = append(lots, &Lot{OrderID: f.OrderID, OrderLegs: max(f.OrderLegs, 1), Key: leg.Key, OptionID: leg.OptionID, Long: leg.Long,
-			OpenedAt: f.Time[:10], Qty: f.Qty, OpenCash: f.Cash})
+			OpenedAt: f.Time[:10], OpenedAtT: f.Time, Qty: f.Qty, OpenCash: f.Cash})
 	}
 	next := 0 // the oldest lot with contracts still open
 	for _, f := range leg.Fills {

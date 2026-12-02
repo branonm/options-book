@@ -12,6 +12,7 @@ import (
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/rules/rulestest"
 	"github.com/branonm/options-book/internal/strategy/api"
+	"github.com/branonm/options-book/internal/ticketlog"
 )
 
 // Every order, price and position below is invented, and each expectation is worked out in a
@@ -501,5 +502,63 @@ func TestCashSettledSpreadClosesAtExpiry(t *testing.T) {
 	}
 	if rows := a.Closed(); len(rows) != 1 || rows[0].Day != "2027-01-15" || !rows[0].Realized.Equal(d("-70")) {
 		t.Errorf("closed rows: %+v", rows)
+	}
+}
+
+// ---- the recorded loss trigger (step 5e)
+
+func ticketFor(created, trigger string, stated bool) ticketlog.Record {
+	return ticketlog.Record{
+		ID: "x|00000001", Account: "x", Kind: ticketlog.KindCreditSpread, CreatedAt: created, Underlying: "ZZZ",
+		ShortContract: "ZZZ $100p 2027-01-15", LongContract: "ZZZ $98p 2027-01-15", ShortOptionID: "ZZZ100.00002027-01-15put", LongOptionID: "ZZZ98.00002027-01-15put",
+		Qty: 2, Limit: d("0.65"), Credit: d("130"), TimeInForce: "gfd", ProfitTarget: d("0.33"), ProfitTargetTIF: "gtc",
+		LossTrigger: d(trigger), Stated: stated,
+	}
+}
+
+func withTickets(rs ...ticketlog.Record) opt { return func(a *Account) { a.tickets = rs } }
+
+// The check-in reads the trigger the spread's ticket recorded. With none, that is a defect, and the default multiple
+// (2.00 × 0.65 = 1.30) stands in so the mid-versus-trigger check still runs. The opening order is at 2026-11-02 15:00.
+func TestRecordedLossTrigger(t *testing.T) {
+	r := testRules(t)
+	order := []broker.Order{opening("o1", "2026-11-02T15:00:00Z", "2")}
+	base := []opt{equity("100000", "100000"), quotes("1.00", "1.10", "0.50", "0.60")} // cost to close at mid 0.50
+	run := func(extra ...opt) []api.Finding {
+		fs, _ := acct(t, order, append(base, extra...)...).Check(r, asOf("2026-12-01"))
+		return fs
+	}
+
+	if f := find(run(), "trigger_missing"); f == nil || f.Severity != api.Defect || !strings.Contains(f.Detail, "$1.30") || !strings.Contains(f.Detail, "made afterwards does not count") {
+		t.Errorf("no ticket: %+v", f)
+	}
+	for name, tks := range map[string][]ticketlog.Record{
+		"a ticket made before the order": {ticketFor("2026-11-02T14:00:00Z", "1.30", false)},
+		"the latest of two":              {ticketFor("2026-10-30T14:00:00Z", "9.99", false), ticketFor("2026-11-02T14:59:00Z", "1.30", false)},
+	} {
+		if find(run(withTickets(tks...)), "trigger_missing") != nil {
+			t.Errorf("%s: raised trigger_missing", name)
+		}
+	}
+	for name, tks := range map[string][]ticketlog.Record{
+		"a ticket made after the order": {ticketFor("2026-11-02T15:00:01Z", "1.30", false)},
+		"a ticket for other legs": {func() ticketlog.Record {
+			x := ticketFor("2026-11-02T14:00:00Z", "1.30", false)
+			x.LongContract = "ZZZ $96p 2027-01-15"
+			return x
+		}()},
+	} {
+		if find(run(withTickets(tks...)), "trigger_missing") == nil {
+			t.Errorf("%s: matched", name)
+		}
+	}
+
+	// A stated trigger replaces the default: 0.45 is under the mid cost 0.50, so it has fired; the default 1.30 has not.
+	fired := run(withTickets(ticketFor("2026-11-02T14:00:00Z", "0.45", true)))
+	if f := find(fired, "trigger_fired"); f == nil {
+		t.Errorf("a recorded trigger of 0.45 did not fire at a cost of 0.50: %s", names(fired))
+	}
+	if find(run(withTickets(ticketFor("2026-11-02T14:00:00Z", "1.30", false))), "trigger_fired") != nil {
+		t.Error("a recorded trigger of 1.30 fired at a cost of 0.50")
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/branonm/options-book/internal/layout"
+	"github.com/branonm/options-book/internal/ticketlog"
 	"io/fs"
 	"os"
 	"path"
@@ -74,6 +75,8 @@ type Snapshot struct {
 	AccountInfo map[string]broker.AccountInfo
 	// Expirations are recorded expiration outcomes from the repo's history/expirations.json.
 	Expirations map[string]ledger.Expiration
+	// Tickets are the accepted spread tickets from the repo's history/tickets.json, oldest first.
+	Tickets []ticketlog.Record
 }
 
 // At locates a snapshot in a Source. FS is a read-only view rooted at the
@@ -183,6 +186,13 @@ func LoadAt(at At, accounts []string) (*Snapshot, error) {
 		return nil, err
 	}
 	s.Expirations = exps
+	// Accepted spread tickets, repo-wide like expirations. A check matches only the ones made before
+	// the position it reads, so a later ticket cannot change an earlier snapshot's check-in.
+	tickets, err := ticketlog.LoadFS(at.FS, TicketsFile)
+	if err != nil {
+		return nil, err
+	}
+	s.Tickets = tickets
 
 	switch oqs, err := read(at, at.file(layout.OptionQuotes), dec.OptionQuotes); {
 	case err == nil:
@@ -211,6 +221,9 @@ func LoadAt(at At, accounts []string) (*Snapshot, error) {
 
 // ExpirationsFile is where recorded expiration outcomes live in a Source.
 const ExpirationsFile = layout.Expirations
+
+// TicketsFile is where accepted spread tickets live in a Source.
+const TicketsFile = layout.Tickets
 
 // Option is one contract's saved quote and instrument record, stored under
 // <dir>/options/<instrument_id>/{quote.json,instrument.json}.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 )
@@ -68,6 +69,12 @@ type SpreadsRules struct {
 		LookbackDays int    `json:"lookback_days"`
 	} `json:"wash_sale"`
 
+	// Construction and QuoteWindow are the entry ticket's numbers (step 5e). They are optional in the
+	// file so a release that reads them can precede the bucket edit that adds them; a ticket refuses a
+	// book whose rules lack them, and a section that is present must be complete.
+	Construction *SpreadConstruction `json:"construction"`
+	QuoteWindow  *SpreadQuoteWindow  `json:"quote_window"`
+
 	// CashSettledSymbols are underlyings whose options are European-style and settle
 	// to cash (e.g. XSP): no early assignment, and expiry settles at the index value.
 	CashSettledSymbols []string `json:"cash_settled_symbols"`
@@ -77,6 +84,24 @@ type SpreadsRules struct {
 	// format can be deployed before the bucket's files are changed to it; every check that
 	// needs a number refuses a legacy file by name.
 	Legacy bool `json:"-"`
+}
+
+// SpreadConstruction: a credit spread's credit as a share of its width must sit in the band, unless
+// it is narrower than MinWidthForRatio, where the short strike's distance from spot is reported instead.
+type SpreadConstruction struct {
+	Rule             string          `json:"rule"`
+	MinCreditToWidth decimal.Decimal `json:"min_credit_to_width"`
+	MaxCreditToWidth decimal.Decimal `json:"max_credit_to_width"`
+	MinWidthForRatio decimal.Decimal `json:"min_width_for_ratio"`
+}
+
+// SpreadQuoteWindow is the session a quote must come from to be a price (Hard constraint 7).
+type SpreadQuoteWindow struct {
+	Rule                  string `json:"rule"`
+	Timezone              string `json:"timezone"`
+	Open                  string `json:"open"`
+	Close                 string `json:"close"`
+	ExcludeOpeningMinutes int    `json:"exclude_opening_minutes"`
 }
 
 // IsCashSettled reports whether options on the underlying settle to cash.
@@ -143,6 +168,22 @@ func ParseSpreads(path string, b []byte) (*SpreadsRules, error) {
 		return nil, fmt.Errorf("%s: assignment_alert.within_days must be > 0", path)
 	case r.WashSale.LookbackDays <= 0:
 		return nil, fmt.Errorf("%s: wash_sale.lookback_days must be > 0", path)
+	}
+	if c := r.Construction; c != nil {
+		switch {
+		case !c.MinCreditToWidth.IsPositive() || !c.MaxCreditToWidth.GreaterThan(c.MinCreditToWidth) || c.MaxCreditToWidth.GreaterThan(one):
+			return nil, fmt.Errorf("%s: construction needs 0 < min_credit_to_width < max_credit_to_width <= 1", path)
+		case !c.MinWidthForRatio.IsPositive():
+			return nil, fmt.Errorf("%s: construction.min_width_for_ratio must be > 0", path)
+		}
+	}
+	if q := r.QuoteWindow; q != nil {
+		if q.Timezone == "" || q.Open == "" || q.Close == "" || q.ExcludeOpeningMinutes < 0 {
+			return nil, fmt.Errorf("%s: quote_window needs a timezone, an open and a close", path)
+		}
+		if _, err := time.LoadLocation(q.Timezone); err != nil {
+			return nil, fmt.Errorf("%s: quote_window.timezone: %w", path, err)
+		}
 	}
 	if r.Cooldown.WithinSessions < r.Cooldown.Losses {
 		return nil, fmt.Errorf("%s: cooldown.within_sessions (%d) cannot be fewer than losses (%d)", path, r.Cooldown.WithinSessions, r.Cooldown.Losses)

@@ -121,6 +121,8 @@ const Instructions = `options-book: the owner's options wheel book, computed by 
 	`Every figure comes from a tool; quote tool output, never estimate. checkin, book, ledger, ticket, diff and reconcile ` +
 	`return exactly what the ob CLI prints for the same snapshot. This server places no orders and holds no broker credentials. ` +
 	`Snapshots are named by id, e.g. 2026-11-16 or 2026-11-13T1151; list_snapshots lists them. ` +
+	`Before any credit spread is opened, in any mode (agentic, browser or manual), run ticket with kind credit_spread FIRST and place the order only after it is recorded: ` +
+	`the check-in counts a ticket only if it was recorded before the opening order, so a spread opened without one carries a trigger_missing defect until it closes, and a later ticket does not clear it. ` +
 	`A check-in through the server: history_plan per account; open_snapshot; ingest every Robinhood response unedited ` +
 	`(say verbatim=false with a note if you retyped one); history_add per account; seal_snapshot; then checkin, diff, book. ` +
 	`Everything stored is permanent: nothing can be changed or removed, and a sealed snapshot takes no new inputs. ` +
@@ -332,19 +334,24 @@ func (s *tools) ledger(ctx context.Context, _ *mcp.CallToolRequest, in LedgerIn)
 }
 
 type TicketIn struct {
-	Book     string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	Snapshot string `json:"snapshot,omitempty" jsonschema:"snapshot id for positions and blocks; with option, it also holds the contract's stored quote and instrument. With contract, default the latest sealed snapshot"`
-	Account  string `json:"account" jsonschema:"account name, e.g. roth"`
-	Kind     string `json:"kind" jsonschema:"covered_call, acquisition_put or income_put"`
-	Contract string `json:"contract,omitempty" jsonschema:"OCC symbol, e.g. AAA   270115C00076000: the server fetches the contract and its quote from Robinhood itself"`
-	Option   string `json:"option,omitempty" jsonschema:"instead of contract: an option instrument id stored under the snapshot's options/"`
-	Limit    string `json:"limit" jsonschema:"limit price per share, decimal string, e.g. 0.80"`
-	Qty      int64  `json:"qty,omitempty" jsonschema:"contracts; default every free lot for a call, 1 for a put"`
-	AsOf     string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
-	JSON     bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	Book         string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	Snapshot     string `json:"snapshot,omitempty" jsonschema:"snapshot id for positions and blocks; with option, it also holds the contract's stored quote and instrument. With contract, default the latest sealed snapshot"`
+	Account      string `json:"account" jsonschema:"account name, e.g. roth"`
+	Kind         string `json:"kind" jsonschema:"covered_call, acquisition_put or income_put; for a spreads book, credit_spread (contract is the short leg, long_contract the long leg, limit the net credit per share)"`
+	Contract     string `json:"contract,omitempty" jsonschema:"OCC symbol, e.g. AAA   270115C00076000: the server fetches the contract and its quote from Robinhood itself"`
+	LongContract string `json:"long_contract,omitempty" jsonschema:"credit_spread only: the long leg, as an OCC symbol"`
+	LossTrigger  string `json:"loss_trigger,omitempty" jsonschema:"credit_spread only: a loss trigger (cost to close, per share) to record instead of the default multiple of the credit"`
+	Option       string `json:"option,omitempty" jsonschema:"instead of contract: an option instrument id stored under the snapshot's options/"`
+	Limit        string `json:"limit" jsonschema:"limit price per share, decimal string, e.g. 0.80"`
+	Qty          int64  `json:"qty,omitempty" jsonschema:"contracts; default every free lot for a call, 1 for a put"`
+	AsOf         string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
+	JSON         bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
 }
 
 func (s *tools) ticket(ctx context.Context, _ *mcp.CallToolRequest, in TicketIn) (*mcp.CallToolResult, Result, error) {
+	if in.Kind == KindCreditSpread {
+		return s.ticketSpread(ctx, in)
+	}
 	if in.Contract != "" {
 		return s.ticketContract(ctx, in)
 	}

@@ -14,6 +14,8 @@ const SpreadsJSON = `{
   "cooldown": {"rule": 5, "losses": 2, "within_sessions": 5, "single_loss_share_of_equity": "0.02", "freeze_sessions": 3},
   "assignment_alert": {"rule": "example management", "within_days": 7},
   "wash_sale": {"rule": "example management", "lookback_days": 30},
+  "construction": {"rule": "example construction", "min_credit_to_width": "0.20", "max_credit_to_width": "0.40", "min_width_for_ratio": "5"},
+  "quote_window": {"rule": "example quote window", "timezone": "America/New_York", "open": "09:30", "close": "16:00", "exclude_opening_minutes": 10},
   "cash_settled_symbols": ["IDX"]
 }
 `

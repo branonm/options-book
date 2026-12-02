@@ -215,18 +215,27 @@ func (a *Account) closeCost(s *Spread) (mid, natural decimal.Decimal, ok bool) {
 // ticket-recorded figure replaces it in step 5e.
 func (a *Account) checkTrigger(r *rules.SpreadsRules, s *Spread, credit decimal.Decimal, add adder) int {
 	subj := s.Subject()
+	passed := 0
+	trig, recorded := a.Trigger(s, r, credit)
+	if recorded {
+		passed++
+	} else {
+		// The trigger is part of the position's record: a ticket sets it before the order is placed. Until
+		// one does, the default multiple of the credit stands in, so the check below still runs.
+		add(api.Defect, "trigger_missing", r.LossTrigger.Rule, subj, "a recorded loss trigger", "none",
+			fmt.Sprintf("no accepted ticket for these legs was recorded before the spread opened (a ticket made afterwards does not count, so this stays until the spread closes); the default %s of the credit, %s, is used", r.LossTrigger.MultipleOfCredit.String()+"x", px(trig)))
+	}
 	mid, natural, ok := a.closeCost(s)
 	if !ok {
 		add(api.Alert, "quote_missing", "", subj, "a quote for every leg", "missing", "the loss trigger cannot be checked without them")
-		return 0
+		return passed
 	}
-	trig := r.LossTriggerPrice(credit)
 	if mid.GreaterThanOrEqual(trig) {
 		add(api.Alert, "trigger_fired", r.LossTrigger.Rule, subj, "cost to close under "+px(trig), px(mid)+" at mid",
 			fmt.Sprintf("trigger fired, closing is mandatory (natural %s)", px(natural)))
-		return 0
+		return passed
 	}
-	return 1
+	return passed + 1
 }
 
 // checkAssignment: an American-style spread within the window of its expiry can be assigned early or
