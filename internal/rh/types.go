@@ -193,8 +193,11 @@ type OptionInstrumentsResponse struct {
 }
 
 type EquityBar struct {
-	BeginsAt     string `json:"begins_at"`
-	ClosePrice   string `json:"close_price"`
+	BeginsAt   string `json:"begins_at"`
+	ClosePrice string `json:"close_price"`
+	// CloseValue is an index bar's close (get_index_historicals): an index has a value, not a price,
+	// and its bars carry no bounds or session.
+	CloseValue   string `json:"close_value"`
 	Interpolated bool   `json:"interpolated"`
 	Session      string `json:"session"`
 }

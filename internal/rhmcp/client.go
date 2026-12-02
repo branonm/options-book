@@ -48,6 +48,11 @@ var AdHoc = []string{
 	"get_earnings_results",
 	"get_equity_fundamentals",
 	"get_index_quotes",
+	// Cash-settled index options settle at the index's close (item 6, step 5d, decision 20): the history
+	// call takes an instrument id, which get_indexes resolves from the symbol. Both are read-only, and
+	// only rh_read may call them: fetch_snapshot and ticket use Allowlist alone.
+	"get_indexes",
+	"get_index_historicals",
 }
 
 // MutatingPrefixes start the name of every Robinhood tool that can change

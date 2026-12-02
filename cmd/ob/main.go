@@ -323,17 +323,30 @@ func runExpirations(args []string) error {
 	if err := filesOnly(c.source, "expirations"); err != nil {
 		return err
 	}
-	_, bk, err := load(c)
+	cfg, asOf, err := prepare(c)
 	if err != nil {
 		return err
 	}
-	todo := report.Unresolved(bk)
+	at, err := atFor(c.source, c.snap)
+	if err != nil {
+		return err
+	}
+	ledgers, err := report.Ledgers(cfg, at, asOf)
+	if err != nil {
+		return err
+	}
+	bookRules, err := c.loadStrategyRules()
+	if err != nil {
+		return err
+	}
+	cashSettled := report.CashSettledSymbols(bookRules)
+	todo := report.Unresolved(ledgers)
 	if len(todo) == 0 {
 		fmt.Fprint(stdout, report.NothingUnresolved)
 		return nil
 	}
 	if bars == "" {
-		report.ExpirationPlan(stdout, todo, fmt.Sprintf("Save it under history/bars/, then: ob expirations --snapshot %s --bars <file>", c.snap))
+		report.ExpirationPlan(stdout, todo, cashSettled, fmt.Sprintf("Save it under history/bars/, then: ob expirations --snapshot %s --bars <file>", c.snap))
 		return nil
 	}
 	barBytes, err := os.ReadFile(bars)
@@ -344,7 +357,7 @@ func runExpirations(args []string) error {
 	if err != nil {
 		return err
 	}
-	recs, err := report.NewExpirations(stdout, todo, series, filepath.ToSlash(bars))
+	recs, err := report.NewExpirations(stdout, todo, cashSettled, series, filepath.ToSlash(bars))
 	if err != nil {
 		return err
 	}

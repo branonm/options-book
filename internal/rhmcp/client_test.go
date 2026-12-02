@@ -18,8 +18,26 @@ func TestAllowlistIsReadOnly(t *testing.T) {
 	if err := CheckAllowlist(append(append([]string{}, Allowlist...), AdHoc...)); err != nil {
 		t.Fatal(err)
 	}
-	if len(Allowlist) != 12 || len(AdHoc) != 4 {
-		t.Errorf("%d + %d tools; PLAN.md names 12 for fetch_snapshot and 4 more for rh_read", len(Allowlist), len(AdHoc))
+	if len(Allowlist) != 12 {
+		t.Errorf("%d tools on the allowlist; PLAN.md names 12 for fetch_snapshot and ticket", len(Allowlist))
+	}
+	// The ad-hoc list is the exact set rh_read may add. Two index reads were added on 2026-12-02
+	// (item 6, step 5d, decision 20) so a cash-settled option's settlement value can be read from
+	// index history; they are for rh_read only, never the wheel's pulls. Any further name fails here
+	// until it is named, so the list cannot grow unnoticed.
+	wantAdHoc := []string{"get_earnings_calendar", "get_earnings_results", "get_equity_fundamentals", "get_index_quotes", "get_indexes", "get_index_historicals"}
+	if fmt.Sprint(AdHoc) != fmt.Sprint(wantAdHoc) {
+		t.Errorf("ad-hoc tools are %v, want exactly %v", AdHoc, wantAdHoc)
+	}
+	for _, idx := range []string{"get_indexes", "get_index_historicals"} {
+		for _, n := range Allowlist {
+			if n == idx {
+				t.Errorf("%s is on the wheel's Allowlist; it belongs on AdHoc only", idx)
+			}
+		}
+		if !Allowed(idx) {
+			t.Errorf("%s is not callable", idx)
+		}
 	}
 	for _, bad := range []string{"place_option_order", "cancel_equity_order", "review_option_order", "preview_crypto_order",
 		"exercise_option", "add_to_watchlist", "run_scan", "update_alert", "decline_trade_approval", "mark_alerts_read", "search"} {

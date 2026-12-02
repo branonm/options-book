@@ -145,3 +145,28 @@ func reconcileLedgers(cfg *config.Book, at snapshot.At, asOf time.Time) (map[str
 	}
 	return out, nil
 }
+
+// Ledgers is each of the book's accounts' ledgers, in the book's account order, whatever strategy
+// runs it (the wheel's come from its book, any other strategy's straight from the generic ledger).
+func Ledgers(cfg *config.Book, at snapshot.At, asOf time.Time) ([]*ledger.AccountLedger, error) {
+	byName, err := reconcileLedgers(cfg, at, asOf)
+	if err != nil {
+		return nil, err
+	}
+	var out []*ledger.AccountLedger
+	for _, a := range cfg.Accounts {
+		if l := byName[a.Name]; l != nil {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// CashSettledSymbols are the underlyings the book's rules say settle to cash: a spreads book names
+// them (its rules.json); the wheel has none.
+func CashSettledSymbols(r api.Rules) []string {
+	if sr, ok := r.(*rules.SpreadsRules); ok && sr != nil {
+		return sr.CashSettledSymbols
+	}
+	return nil
+}

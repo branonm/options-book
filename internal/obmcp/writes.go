@@ -37,14 +37,14 @@ func registerWrites(server *mcp.Server, s *tools) {
 		Description: "Start a snapshot. The id dates everything computed from it: YYYY-MM-DD for a pre-market, after-close or weekend pull, YYYY-MM-DDTHHMM (exchange time) for an intraday one."},
 		expose(s.openSnapshot))
 	mcp.AddTool(server, &mcp.Tool{Name: "ingest", Annotations: w,
-		Description: "Store one raw Robinhood response in a snapshot, exactly as returned. Roles: equity_positions, option_positions, portfolio, realized_pnl (per account); equity_quotes, option_quotes; option_quote and option_instrument (with instrument); orders_pull (per account, with page, e.g. window_p1, open_p1, lookup_6ac662e8); bars (with name, for record_expiration); provenance (the PROVENANCE.md text); expected. " +
+		Description: "Store one raw Robinhood response in a snapshot, exactly as returned. Roles: equity_positions, option_positions, portfolio, realized_pnl (per account); equity_quotes, option_quotes; option_quote and option_instrument (with instrument); orders_pull (per account, with page, e.g. window_p1, open_p1, lookup_6ac662e8); bars (with name, for record_expiration: get_equity_historicals, or get_index_historicals for a cash-settled index); provenance (the PROVENANCE.md text); expected. " +
 			"The body is validated against the role's schema and refused if malformed. If you retyped it rather than copied it, set verbatim=false and say how in note. Stored responses never change: re-ingesting identical bytes is a no-op, different bytes are refused. A sealed snapshot takes only provenance, expected, realized_pnl and bars."},
 		expose(s.ingest))
 	mcp.AddTool(server, &mcp.Tool{Name: "history_add", Annotations: w,
 		Description: "Append an account's ingested orders_pull pages to its order log and record the snapshot's position in it, with the same refusals as `ob history add`: a created-since window that leaves a gap, an observation not after the log's last, an open order missing from the pull. Refused on a sealed snapshot before anything is appended."},
 		expose(s.historyAdd))
 	mcp.AddTool(server, &mcp.Tool{Name: "record_expiration", Annotations: w,
-		Description: "Record how contracts that ran through expiration with no closing order ended (assigned or expired worthless) from the underlying's regular-session close. Without bars, lists what to record and the get_equity_historicals call to make; ingest that response with role bars, then call again naming it. Same output as `ob expirations`."},
+		Description: "Record how contracts that ran through expiration with no closing order ended (assigned, expired worthless, or for a cash-settled index option settled to cash) from the underlying's regular-session close. Without bars, lists what to record and the get_equity_historicals call to make; ingest that response with role bars, then call again naming it. Same output as `ob expirations`."},
 		expose(s.recordExpiration))
 	mcp.AddTool(server, &mcp.Tool{Name: "seal_snapshot", Annotations: w,
 		Description: "Check a snapshot is complete and consistent, exactly as `ob snapshot` does, and seal it: after that nothing more can be added to it. exit_code 1 lists what is missing, with the call that fixes each."},
@@ -252,18 +252,22 @@ func (s *tools) recordExpiration(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, Result{}, err
 	}
-	_, bk, err := report.Assemble(bc.Cfg, at, asOf)
+	ledgers, err := report.Ledgers(bc.Cfg, at, asOf)
 	if err != nil {
 		return nil, Result{}, err
 	}
 	var b bytes.Buffer
-	todo := report.Unresolved(bk)
+	todo := report.Unresolved(ledgers)
+	var cashSettled []string
+	if bc.Spreads != nil {
+		cashSettled = bc.Spreads.CashSettledSymbols
+	}
 	if len(todo) == 0 {
 		b.WriteString(report.NothingUnresolved)
 		return &mcp.CallToolResult{Content: text(&b)}, Result{}, nil
 	}
 	if in.Bars == "" {
-		report.ExpirationPlan(&b, todo, fmt.Sprintf("Ingest it into snapshot %s with role bars and a name, then: record_expiration(snapshot=%s, bars=<name>)", in.Snapshot, in.Snapshot))
+		report.ExpirationPlan(&b, todo, cashSettled, fmt.Sprintf("Ingest it into snapshot %s with role bars and a name, then: record_expiration(snapshot=%s, bars=<name>)", in.Snapshot, in.Snapshot))
 		return &mcp.CallToolResult{Content: text(&b)}, Result{}, nil
 	}
 	p := store.BarsPath(in.Bars)
@@ -275,7 +279,7 @@ func (s *tools) recordExpiration(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, Result{}, err
 	}
-	recs, err := report.NewExpirations(&b, todo, series, p)
+	recs, err := report.NewExpirations(&b, todo, cashSettled, series, p)
 	if err != nil {
 		return nil, Result{}, err
 	}
