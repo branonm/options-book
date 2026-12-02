@@ -335,17 +335,20 @@ func (f *fetcher) fill(ctx context.Context, accts []account) error {
 	symbols, options := map[string]bool{}, map[string]bool{}
 	observed := map[string]time.Time{}
 	since := map[string]string{}
+	full := map[string]bool{}
 	for _, a := range accts {
 		l, err := history.LoadFS(src.FS, store.LogPath(a.name))
 		if err != nil {
 			return err
 		}
-		if !l.Observed() {
-			return fmt.Errorf("the %s order log is empty: its first, full pull is done by hand (ob history add --full)", a.name)
-		}
+		full[a.name] = !l.Observed()
 		plan := l.NextPlan()
 		since[a.name] = plan.CreatedSince
-		fmt.Fprintf(f.log, "%s %s (log %d lines; history_plan: created since %s, %d open in the log):\n", a.name, mask(a.number), len(l.Entries), plan.CreatedSince, len(plan.RefreshIDs))
+		if full[a.name] {
+			fmt.Fprintf(f.log, "%s %s: the order log was never observed, so this is a full history pull.\n", a.name, mask(a.number))
+		} else {
+			fmt.Fprintf(f.log, "%s %s (log %d lines; history_plan: created since %s, %d open in the log):\n", a.name, mask(a.number), len(l.Entries), plan.CreatedSince, len(plan.RefreshIDs))
+		}
 
 		seen := map[string]bool{}
 		query := func(prefix string, args map[string]any) error {
@@ -360,7 +363,7 @@ func (f *fetcher) fill(ctx context.Context, accts []account) error {
 					return err
 				}
 				names = append(names, name)
-				if i == 0 && prefix == "window" {
+				if i == 0 && (prefix == "window" || prefix == "full") {
 					observed[a.name] = p.FetchedAt.Truncate(time.Second)
 				}
 				records, _, err := history.PageRecords(name, p.Body)
@@ -378,25 +381,33 @@ func (f *fetcher) fill(ctx context.Context, accts []account) error {
 			f.pulls[a.name] = append(f.pulls[a.name], names)
 			return nil
 		}
-		if err := query("window", map[string]any{"account_number": a.number, "created_at_gte": plan.CreatedSince}); err != nil {
-			return err
-		}
-		if err := query("open", map[string]any{"account_number": a.number, "state": "confirmed"}); err != nil {
-			return err
-		}
-		for _, id := range plan.RefreshIDs {
-			if seen[id] {
-				continue
-			}
-			r, err := f.one(ctx, "get_option_orders", map[string]any{"account_number": a.number, "order_id": id})
-			if err != nil {
+		if full[a.name] {
+			// Every order the account has ever had, in every state, so there is no
+			// open-order list or lookup to add: the pull is the whole history.
+			if err := query("full", map[string]any{"account_number": a.number}); err != nil {
 				return err
 			}
-			name := "lookup_" + id[:min(8, len(id))]
-			if err := f.put(ctx, r, store.RoleOrdersPull, a.name, name); err != nil {
+		} else {
+			if err := query("window", map[string]any{"account_number": a.number, "created_at_gte": plan.CreatedSince}); err != nil {
 				return err
 			}
-			f.pulls[a.name] = append(f.pulls[a.name], []string{name})
+			if err := query("open", map[string]any{"account_number": a.number, "state": "confirmed"}); err != nil {
+				return err
+			}
+			for _, id := range plan.RefreshIDs {
+				if seen[id] {
+					continue
+				}
+				r, err := f.one(ctx, "get_option_orders", map[string]any{"account_number": a.number, "order_id": id})
+				if err != nil {
+					return err
+				}
+				name := "lookup_" + id[:min(8, len(id))]
+				if err := f.put(ctx, r, store.RoleOrdersPull, a.name, name); err != nil {
+					return err
+				}
+				f.pulls[a.name] = append(f.pulls[a.name], []string{name})
+			}
 		}
 
 		r, err := f.one(ctx, "get_equity_positions", map[string]any{"account_number": a.number})
@@ -460,10 +471,11 @@ func (f *fetcher) fill(ctx context.Context, accts []account) error {
 		return err
 	}
 	for _, a := range accts {
-		cs, _ := time.Parse("2006-01-02", since[a.name])
-		res, err := store.AddHistory(ctx, f.t.d.DB, src, store.HistoryAdd{
-			Snapshot: f.id, Account: a.name, ObservedAt: observed[a.name], CreatedSince: cs, Pulls: f.pulls[a.name],
-		})
+		add := store.HistoryAdd{Snapshot: f.id, Account: a.name, ObservedAt: observed[a.name], Pulls: f.pulls[a.name], Full: full[a.name]}
+		if !full[a.name] {
+			add.CreatedSince, _ = time.Parse("2006-01-02", since[a.name])
+		}
+		res, err := store.AddHistory(ctx, f.t.d.DB, src, add)
 		if err != nil {
 			return fmt.Errorf("history_add %s: %w", a.name, err)
 		}

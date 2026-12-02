@@ -321,6 +321,10 @@ risk checks and staged proposals the same way, so a later session can read them 
   job's command changes, or the job points at a binary the old image does not have.
 - **`fetch_snapshot` leaves a partial pull open** and names what is missing; a retry uses a
   new id, because re-pulls differ.
+- **`fetch_snapshot` on an account whose order log is empty takes the full history**: one unfiltered
+  `get_option_orders` per account, every page, recorded as a full pull (as the Alpaca fetcher does).
+  Before 12/01 a Robinhood account with an empty log was refused ("done by hand"), which blocked the
+  first pull of the taxable accounts (item 6, step 5c).
 
 ## Snapshots and the order log
 
