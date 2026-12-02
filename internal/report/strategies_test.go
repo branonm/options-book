@@ -9,26 +9,21 @@ import (
 	"time"
 
 	"github.com/branonm/options-book/internal/config"
-	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/strategy/api"
-	"github.com/branonm/options-book/internal/strategy/wheel"
 )
 
 // The wheel's book is a view, and its adapter a strategy: if either stops
 // satisfying the interface the build fails here, not at a call site.
-var (
-	_ api.View     = (*wheel.Book)(nil)
-	_ api.Strategy = wheelStrategy{}
-)
+var _ api.Strategy = wheelStrategy{}
 
 // fakeStrategy records which of the shared commands reached it, and reports one defect.
 type fakeStrategy struct{ calls []string }
 
 type fakeView struct{}
 
-func (fakeView) Check(*rules.Rules) api.Report {
-	return api.Report{Defects: []api.Finding{{Severity: api.Defect, Check: "fake_check", Subject: "x"}}, Passed: 3}
+func (*fakeStrategy) Check(api.View, api.Rules) (api.Report, error) {
+	return api.Report{Defects: []api.Finding{{Severity: api.Defect, Check: "fake_check", Subject: "x"}}, Passed: 3}, nil
 }
 
 func (*fakeStrategy) ID() string { return "fake" }
@@ -36,12 +31,12 @@ func (f *fakeStrategy) Assemble(*config.Book, *snapshot.Snapshot, time.Time) (ap
 	f.calls = append(f.calls, "assemble")
 	return fakeView{}, nil
 }
-func (f *fakeStrategy) Checkin(w io.Writer, _ api.View, _ *rules.Rules, _ time.Time, rep api.Report, _ bool) error {
+func (f *fakeStrategy) Checkin(w io.Writer, _ api.View, _ api.Rules, _ time.Time, rep api.Report, _ bool) error {
 	f.calls = append(f.calls, "checkin")
 	fmt.Fprintf(w, "fake check-in: %d defects, %d passed\n", len(rep.Defects), rep.Passed)
 	return nil
 }
-func (f *fakeStrategy) Render(w io.Writer, _ api.View, _ *rules.Rules, _ api.Report, dir string) error {
+func (f *fakeStrategy) Render(w io.Writer, _ api.View, _ api.Rules, _ api.Report, dir string) error {
 	f.calls = append(f.calls, "render")
 	fmt.Fprintf(w, "fake tables for %s\n", dir)
 	return nil

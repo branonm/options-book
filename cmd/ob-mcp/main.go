@@ -188,17 +188,19 @@ func buildConfig(cs *configSet) (obmcp.Config, error) {
 			return obmcp.Config{}, err
 		}
 		var r *rules.Rules
+		var sr *rules.SpreadsRules
 		rulesName := layout.RulesFile(name) + " (" + cs.Origin + ")"
 		if cfg.Strategy == strategy.Spreads {
-			// No numbers to enforce until step 5d; the wheel's rules do not apply,
-			// so the book carries none (Rules is nil) and wheel-only tools refuse it.
-			if _, err := rules.ParseSpreads(rulesName, rb); err != nil {
+			// The wheel's rules do not apply: a spreads book carries its own (Rules is nil),
+			// and wheel-only tools refuse it. A rules.json with no numbers yet still loads
+			// (sr.Legacy), so a release can precede the bucket edit that adds them.
+			if sr, err = rules.ParseSpreads(rulesName, rb); err != nil {
 				return obmcp.Config{}, err
 			}
 		} else if r, err = rules.Parse(rulesName, rb); err != nil {
 			return obmcp.Config{}, err
 		}
-		bks[name] = &obmcp.BookConfig{Name: name, Cfg: cfg, Rules: r, BookSHA: store.SHA256(bb), RulesSHA: store.SHA256(rb)}
+		bks[name] = &obmcp.BookConfig{Name: name, Cfg: cfg, Rules: r, Spreads: sr, BookSHA: store.SHA256(bb), RulesSHA: store.SHA256(rb)}
 	}
 	if bks[layout.DefaultBook] == nil {
 		return obmcp.Config{}, fmt.Errorf("the default book %q is not in the configuration (%s)", layout.DefaultBook, cs.Origin)
