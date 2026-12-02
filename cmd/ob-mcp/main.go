@@ -34,6 +34,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/branonm/options-book/internal/layout"
+	"github.com/branonm/options-book/internal/strategy"
 	"log"
 	"net/http"
 	"os"
@@ -186,8 +187,15 @@ func buildConfig(cs *configSet) (obmcp.Config, error) {
 		if err != nil {
 			return obmcp.Config{}, err
 		}
-		r, err := rules.Parse(layout.RulesFile(name)+" ("+cs.Origin+")", rb)
-		if err != nil {
+		var r *rules.Rules
+		rulesName := layout.RulesFile(name) + " (" + cs.Origin + ")"
+		if cfg.Strategy == strategy.Spreads {
+			// No numbers to enforce until step 5d; the wheel's rules do not apply,
+			// so the book carries none (Rules is nil) and wheel-only tools refuse it.
+			if _, err := rules.ParseSpreads(rulesName, rb); err != nil {
+				return obmcp.Config{}, err
+			}
+		} else if r, err = rules.Parse(rulesName, rb); err != nil {
 			return obmcp.Config{}, err
 		}
 		bks[name] = &obmcp.BookConfig{Name: name, Cfg: cfg, Rules: r, BookSHA: store.SHA256(bb), RulesSHA: store.SHA256(rb)}

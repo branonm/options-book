@@ -14,6 +14,7 @@ import (
 	"github.com/branonm/options-book/internal/config"
 	"github.com/branonm/options-book/internal/layout"
 	"github.com/branonm/options-book/internal/rules"
+	"github.com/branonm/options-book/internal/strategy"
 )
 
 type bookFlags struct {
@@ -43,9 +44,18 @@ func (b bookFlags) loadConfig() (*config.Book, error) {
 	return cfg, b.noBook(err, b.cfg)
 }
 
-// loadRules reads the book's rules.
+// loadRules reads the book's rules. A spreads book has none to enforce until step
+// 5d: its rules.json is only checked, and the result is nil.
 func (b bookFlags) loadRules() (*rules.Rules, error) {
-	r, err := rules.Load(b.path(b.rules, layout.RulesFile(b.book)))
+	path := b.path(b.rules, layout.RulesFile(b.book))
+	if cfg, err := b.loadConfig(); err == nil && cfg.Strategy == strategy.Spreads {
+		body, err := os.ReadFile(path)
+		if err == nil {
+			_, err = rules.ParseSpreads(path, body)
+		}
+		return nil, b.noBook(err, b.rules)
+	}
+	r, err := rules.Load(path)
 	return r, b.noBook(err, b.rules)
 }
 

@@ -11,5 +11,10 @@ package strategy
 // Wheel is the options wheel (internal/strategy/wheel).
 const Wheel = "wheel"
 
+// Spreads is the credit-spreads strategy (item 6, step 5). A book may name it
+// from step 5c, which brings the accounts in; its checks arrive in 5d, and until
+// then report has no implementation for it.
+const Spreads = "spreads"
+
 // Known lists every strategy id a book may name.
-func Known() []string { return []string{Wheel} }
+func Known() []string { return []string{Wheel, Spreads} }

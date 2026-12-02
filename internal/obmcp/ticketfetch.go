@@ -163,6 +163,9 @@ func (s *tools) ticketByContract(ctx context.Context, in TicketIn) (*bytes.Buffe
 	if err != nil {
 		return nil, 0, "", nil, err
 	}
+	if _, err := bc.WheelRules("ticket"); err != nil {
+		return nil, 0, "", nil, err
+	}
 	if in.Option != "" || in.AsOf != "" {
 		return nil, 0, "", nil, fmt.Errorf("with contract, give neither option nor asof: the server fetches the contract and dates the ticket by when it fetched the quote")
 	}

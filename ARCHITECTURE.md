@@ -89,7 +89,7 @@ cmd/ob, cmd/agent-tools                 wiring, flags, output, exit codes
 | `internal/broker/conformance` | The suite every adapter's decoder must pass on its own samples |
 | `internal/layout` | Where things live in the repo layout: the directories, the file names inside a snapshot, the order logs, the config files, and the slash paths built from them (`Snapshot(id)`, `AccountFile`, `OrdersPull`, `OptionFile`, `Log(acct)`, `Bars`, `PnL`, `BookConfig`, …). Pure path computation shared by the files Source and the store Source. `TestNoPathLiterals` fails the build if any other package spells a repo path or a snapshot file name |
 | `internal/config` | `config/accounts.json` (every account: identity, source, default book, execution modes) joined with `books/<book>/book.json` (strategy, campaign start, the accounts the book covers with their pools, expected symbols and block starts) into one `Book`. Unknown fields, a full account number and an account the book doesn't own are refused |
-| `internal/rules` | A book's `books/<book>/rules.json`, validated on load. `RoundToTick`, `Tick`, `RequiredClearance`, `IsMetal` |
+| `internal/rules` | A book's `books/<book>/rules.json`, validated on load. A spreads book's file is checked by `ParseSpreads` instead: it holds a strategy id and a status and no number (unknown fields are refused) until step 5d reads Part C, and its `BookConfig.Rules` is nil, so the wheel-only server tools (`recommend`, `ticket`) refuse it through `BookConfig.WheelRules`. `RoundToTick`, `Tick`, `RequiredClearance`, `IsMetal` |
 | `internal/format` | The **only** place a figure is rounded for display: `USD`, `Price`, `Pct`, `Signed` |
 | `internal/ledger` | Orders → `Leg`s (one per contract, flat to flat; an order may have several legs, each against its own contract, long or short, with the order it came from), realized P&L, blended fills. Strategy-neutral: no blocks. Plus `expirations.go`: how a contract that ran through expiry ended |
 | `internal/snapshot` | Loads a `snapshots/<id>/` folder; `Check` lists what's missing with the exact call to fix it; `WriteManifest` seals it; `ParseID` is the one parser of snapshot ids; `ReplayRef` rebuilds orders from the log |
@@ -428,7 +428,7 @@ adapter. What is still to do (`PLAN.md` item 6, authoritative in
   `Assemble` a view from a snapshot, `Check` it, print the `Checkin`, `Render` the live-doc tables. `report`
   holds the id → implementation map (`strategies`) and `checkin` and `book` dispatch through it; the
   commands that are the wheel's alone (`ledger`, `ticket`, `recommend`, `reconcile`, `diff`, `expirations`)
-  call `report.Assemble`, which refuses a book running another strategy. A ticket is not in the interface
+  call `report.Assemble`, which refuses a book running another strategy. `spreads` is a known strategy id from 5c, so a spreads book loads and can be pulled (`fetch_snapshot`) and reconciled (`reconcile` builds its ledgers straight from the generic ledger, `report.reconcileLedgers`), but `checkin` and `book` have no implementation for it until 5d. A ticket is not in the interface
   yet: its request and result types differ between strategies (5e will show what is shared). The old `internal/book` is now `strategy/wheel` (3c); block
   premium and breakevens moved there in step 5a, leaving `ledger` with legs and realized premium.
 - **Books** (`books/<book>/`) pick a strategy and its rules config; **accounts**

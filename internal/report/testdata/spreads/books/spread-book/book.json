@@ -1,0 +1,7 @@
+{
+  "strategy": "spreads",
+  "campaign_start": "2026-10-02",
+  "accounts": [
+    {"name": "margin", "pool": "margin", "expected_symbols": []}
+  ]
+}
