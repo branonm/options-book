@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/branonm/options-book/internal/config"
+	"github.com/branonm/options-book/internal/ledger"
 	"github.com/branonm/options-book/internal/render"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
@@ -76,4 +77,42 @@ func assembleView(cfg *config.Book, at snapshot.At, asOf time.Time) (*snapshot.S
 		return nil, nil, nil, err
 	}
 	return snap, s, v, nil
+}
+
+// reconcileLedgers is each account's ledger for reconcile. The wheel's come from
+// its book. Another strategy's come straight from the generic ledger, which takes
+// multi-leg orders: reconcile needs legs and realized premium, not blocks.
+func reconcileLedgers(cfg *config.Book, at snapshot.At, asOf time.Time) (map[string]*ledger.AccountLedger, error) {
+	out := map[string]*ledger.AccountLedger{}
+	if cfg.Strategy == strategy.Wheel {
+		_, bk, err := Assemble(cfg, at, asOf)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range bk.Accounts() {
+			out[a.Name] = a.Ledger
+		}
+		return out, nil
+	}
+	var names []string
+	for _, a := range cfg.Accounts {
+		names = append(names, a.Name)
+	}
+	at.Broker = cfg.Source()
+	snap, err := snapshot.LoadAt(at, names)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range cfg.Accounts {
+		raw, ok := snap.Accounts[a.Name]
+		if !ok {
+			continue
+		}
+		l, err := ledger.Build(ledger.Input{Account: a.Name, AsOf: day(asOf), CampaignStart: cfg.CampaignStart, Orders: raw.Orders, Expirations: snap.Expirations})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", a.Name, err)
+		}
+		out[a.Name] = l
+	}
+	return out, nil
 }

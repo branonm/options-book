@@ -61,6 +61,9 @@ func (s *tools) recommend(ctx context.Context, _ *mcp.CallToolRequest, in Recomm
 	if err != nil {
 		return nil, Result{}, err
 	}
+	if _, err := bc.WheelRules("recommend"); err != nil {
+		return nil, Result{}, err
+	}
 	if bc.Cfg.Source() == alpacaBroker {
 		return nil, Result{}, fmt.Errorf("recommend pulls from Robinhood; book %s is an Alpaca book", bc.Name)
 	}

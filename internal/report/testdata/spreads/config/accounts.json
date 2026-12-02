@@ -1,0 +1,6 @@
+{
+  "_doc": "SYNTHETIC. One invented margin account that runs the spreads strategy, for the report tests.",
+  "accounts": [
+    {"name": "margin", "label": "Margin account", "last4": "0001", "source": "robinhood", "default_book": "spread-book", "modes": ["browser", "manual"]}
+  ]
+}

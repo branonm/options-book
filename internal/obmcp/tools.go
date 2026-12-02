@@ -39,8 +39,10 @@ import (
 // BookConfig is one book's configuration in force on the server, with the
 // sha256 of each file it came from (recorded on every run).
 type BookConfig struct {
-	Name     string
-	Cfg      *config.Book
+	Name string
+	Cfg  *config.Book
+	// Rules are the wheel's numbers. Nil for a book whose strategy has none yet (a
+	// spreads book, until step 5d); a wheel-only tool refuses such a book (WheelRules).
 	Rules    *rules.Rules
 	BookSHA  string // sha256 of the book.json in force
 	RulesSHA string // sha256 of the rules.json in force
@@ -493,4 +495,13 @@ func (s *tools) verify(ctx context.Context, _ *mcp.CallToolRequest, _ NoIn) (*mc
 	}
 	b := bytes.NewBufferString(rep.Summary(s.d.Spec))
 	return &mcp.CallToolResult{Content: text(b)}, Result{}, nil
+}
+
+// WheelRules is the book's rules for a tool that is the wheel's alone, or an
+// error saying so for a book that runs another strategy.
+func (bc *BookConfig) WheelRules(tool string) (*rules.Rules, error) {
+	if bc.Rules == nil {
+		return nil, fmt.Errorf("%s is the wheel's: book %s runs the %s strategy, which has no wheel rules", tool, bc.Name, bc.Cfg.Strategy)
+	}
+	return bc.Rules, nil
 }

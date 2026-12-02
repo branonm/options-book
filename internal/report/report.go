@@ -422,17 +422,17 @@ func Reconcile(out io.Writer, cfg *config.Book, at snapshot.At, asOf time.Time, 
 	if len(pnls) == 0 {
 		return 0, fmt.Errorf("reconcile needs at least one account's realized P&L")
 	}
-	_, bk, err := Assemble(cfg, at, asOf)
+	ledgers, err := reconcileLedgers(cfg, at, asOf)
 	if err != nil {
 		return 0, err
 	}
 	var lines []reconcile.Line
 	for _, p := range pnls {
-		a, _ := bk.Account(p.Account)
-		if a == nil {
+		l := ledgers[p.Account]
+		if l == nil {
 			return 0, fmt.Errorf("no account %q", p.Account)
 		}
-		line, err := reconcile.Account(a.Ledger, p.Resp)
+		line, err := reconcile.Account(l, p.Resp)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", p.Account, err)
 		}
