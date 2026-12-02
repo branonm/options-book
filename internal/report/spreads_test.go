@@ -10,6 +10,7 @@ import (
 
 	"github.com/branonm/options-book/internal/broker"
 	"github.com/branonm/options-book/internal/config"
+	"github.com/branonm/options-book/internal/render"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/strategy"
@@ -97,7 +98,7 @@ func TestSpreadsCheckinAndTheWheelsCommands(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("checkin: code %d, err %v\n%s", code, err, b.String())
 	}
-	for _, want := range []string{"# Spreads check-in as of 2026-11-10", "0 defects", "## Open spreads", "none"} {
+	for _, want := range []string{"# Spreads check-in as of 2026-11-10", "0 defects", "## Open spreads", "ZZZ $100/$98p 2027-01-15  x2"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("check-in lacks %q:\n%s", want, b.String())
 		}
@@ -113,9 +114,15 @@ func TestSpreadsCheckinAndTheWheelsCommands(t *testing.T) {
 	if _, err := Checkin(&b, cfg, legacy, at, asOf, false); err == nil || !strings.Contains(err.Error(), "holds no numbers yet") {
 		t.Errorf("legacy rules: %v", err)
 	}
-	// The live doc is stage 2: until then the command says so.
-	if err := Book(&b, cfg, spreadsRules(t), at, asOf, "x"); err == nil || !strings.Contains(err.Error(), "not built yet") {
-		t.Errorf("book: %v", err)
+	// The live doc is the strategy's own section, with the spreads markers.
+	b.Reset()
+	if err := Book(&b, cfg, spreadsRules(t), at, asOf, "snapshots/x"); err != nil {
+		t.Fatalf("book: %v", err)
+	}
+	for _, want := range []string{render.SpreadsBegin, render.End, "## Open spreads", "## Closed since 2026-10-02", "## Rule 5 and Rule 6"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the live doc lacks %q", want)
+		}
 	}
 	if err := Ledger(&b, cfg, at, asOf, "", false); err == nil {
 		t.Error("the wheel's ledger command accepted a spreads book")

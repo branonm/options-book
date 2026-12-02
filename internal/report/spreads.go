@@ -3,10 +3,12 @@ package report
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/branonm/options-book/internal/config"
+	"github.com/branonm/options-book/internal/render"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/strategy"
@@ -96,8 +98,15 @@ func (spreadsStrategy) Checkin(w io.Writer, v api.View, r api.Rules, asOf time.T
 	return nil
 }
 
-// Render is the generated live doc (step 5d, stage 2). Until it lands the book's tables are not
-// produced, and the command says so rather than printing a wrong or empty doc.
-func (spreadsStrategy) Render(io.Writer, api.View, api.Rules, api.Report, string) error {
-	return fmt.Errorf("the spreads live doc is not built yet (item 6, step 5d, stage 2)")
+// Render writes the spreads book's generated live-doc section: the check-in, the open spreads,
+// what has closed since the campaign start, and where Rule 5 and Rule 6 stand.
+func (spreadsStrategy) Render(w io.Writer, v api.View, r api.Rules, rep api.Report, snapshotDir string) error {
+	bk, sr, err := spreadsParts(v, r)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	render.SpreadsBook(&b, bk, sr, rep, snapshotDir)
+	_, err = io.WriteString(w, b.String())
+	return err
 }

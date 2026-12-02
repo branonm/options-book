@@ -357,39 +357,14 @@ func (a *Account) checkRisk(r *rules.SpreadsRules, add adder) int {
 	return passed
 }
 
-// checkCooldown is Rule 5, per account: the cooldown is on when the freeze that a trigger started
-// has not run its sessions. A trigger is Losses realized losses within WithinSessions sessions, or
-// one over the single-loss share of the account's equity. Sessions are weekdays.
+// checkCooldown is Rule 5, per account (CooldownState has the rule): an alert while it is on.
 func (a *Account) checkCooldown(r *rules.SpreadsRules, asOf time.Time, add adder) int {
-	ls := a.losses()
-	if len(ls) == 0 {
+	if len(a.losses()) == 0 {
 		return 0
 	}
-	cap := a.Equity.Mul(r.Cooldown.SingleLossShareOfEquity)
-	for i, l := range ls {
-		day, err := time.Parse("2006-01-02", l.day)
-		if err != nil {
-			continue
-		}
-		var trigger string
-		if a.HasEquity && a.Equity.IsPositive() && l.amount.Neg().GreaterThan(cap) {
-			trigger = fmt.Sprintf("%s lost %s, over %s of equity", l.name, usd(l.amount.Neg()), pct(r.Cooldown.SingleLossShareOfEquity))
-		}
-		n, names := 0, []string{}
-		for j := 0; j <= i; j++ {
-			if d, err := time.Parse("2006-01-02", ls[j].day); err == nil && sessionsBetween(d, day) < r.Cooldown.WithinSessions {
-				n++
-				names = append(names, ls[j].name)
-			}
-		}
-		if n >= r.Cooldown.Losses && trigger == "" {
-			trigger = fmt.Sprintf("%d losses within %d sessions (%s)", n, r.Cooldown.WithinSessions, strings.Join(names, "; "))
-		}
-		if trigger != "" && sessionsBetween(day, asOf) < r.Cooldown.FreezeSessions {
-			add(api.Alert, "cooldown", fmt.Sprintf("Rule %d", r.Cooldown.Rule), "account", "no cooldown", "in cooldown",
-				fmt.Sprintf("%s, triggered %s: no new risk for %d sessions", trigger, l.day, r.Cooldown.FreezeSessions))
-			return 0
-		}
+	if on, why := a.CooldownState(r, asOf); on {
+		add(api.Alert, "cooldown", fmt.Sprintf("Rule %d", r.Cooldown.Rule), "account", "no cooldown", "in cooldown", why)
+		return 0
 	}
 	return 1
 }
