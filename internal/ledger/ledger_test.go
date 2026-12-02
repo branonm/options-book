@@ -399,3 +399,47 @@ func TestRefusesOppositeSidesOnOneContract(t *testing.T) {
 		t.Error("expected an error")
 	}
 }
+
+// A spread opened before the campaign start and closed after it: the broker books its
+// realized P&L at the close (+$35 here), so a book that counts by close date includes it
+// and one that counts by open date, as the wheel does, leaves it out. Invented numbers.
+//
+//	open  9/18  buy 1 $98p @ 2.10, sell 1 $100p @ 2.75   −210 + 275 = +65
+//	close 10/07 sell 1 $98p @ 0.90, buy 1 $100p @ 1.20   +90 − 120 = −30
+func TestCampaignByCloseCountsASpreadThatClosedAfterTheStart(t *testing.T) {
+	open := multi("o1", "ZZZ", "2026-09-18T15:16:24Z", "buy:open:put:98.0000:2026-10-23:2.10:1", "sell:open:put:100.0000:2026-10-23:2.75:1")
+	closed := multi("o2", "ZZZ", "2026-10-07T18:50:43Z", "sell:close:put:98.0000:2026-10-23:0.90:1", "buy:close:put:100.0000:2026-10-23:1.20:1")
+	run := func(byClose bool, orders ...broker.Order) *AccountLedger {
+		t.Helper()
+		l, err := Build(Input{Account: "t", AsOf: "2026-12-01", CampaignStart: "2026-10-02", CampaignByClose: byClose, Orders: orders})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	l := run(true, open, closed)
+	want(t, "by close: realized", l.Realized, "35")
+	if l.RealizedLegs != 2 || l.PreCampaign != 0 {
+		t.Errorf("by close: %d realized legs, %d pre-campaign; want 2 and 0", l.RealizedLegs, l.PreCampaign)
+	}
+	l = run(false, open, closed)
+	want(t, "by open: realized", l.Realized, "0")
+	if l.PreCampaign != 2 {
+		t.Errorf("by open: %d pre-campaign legs, want 2", l.PreCampaign)
+	}
+
+	// Still open past the start: counted by close date (it has not closed before the start).
+	still := multi("o4", "ZZZ", "2026-09-18T15:16:24Z", "buy:open:put:98.0000:2027-01-15:2.10:1", "sell:open:put:100.0000:2027-01-15:2.75:1")
+	l = run(true, still)
+	want(t, "by close, still open: open credit", l.OpenCredit, "65")
+	if l.PreCampaign != 0 {
+		t.Errorf("an open leg was called pre-campaign")
+	}
+	// Closed before the start: out, either way.
+	early := multi("o3", "ZZZ", "2026-09-25T15:00:00Z", "sell:close:put:98.0000:2026-10-23:0.90:1", "buy:close:put:100.0000:2026-10-23:1.20:1")
+	l = run(true, open, early)
+	want(t, "closed before the start: realized", l.Realized, "0")
+	if l.PreCampaign != 2 {
+		t.Errorf("closed before the start: %d pre-campaign legs, want 2", l.PreCampaign)
+	}
+}

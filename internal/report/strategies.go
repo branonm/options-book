@@ -108,7 +108,7 @@ func reconcileLedgers(cfg *config.Book, at snapshot.At, asOf time.Time) (map[str
 		if !ok {
 			continue
 		}
-		l, err := ledger.Build(ledger.Input{Account: a.Name, AsOf: day(asOf), CampaignStart: cfg.CampaignStart, Orders: raw.Orders, Expirations: snap.Expirations})
+		l, err := ledger.Build(ledger.Input{Account: a.Name, AsOf: day(asOf), CampaignStart: cfg.CampaignStart, CampaignByClose: strategy.CampaignByClose(cfg.Strategy), Orders: raw.Orders, Expirations: snap.Expirations})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", a.Name, err)
 		}

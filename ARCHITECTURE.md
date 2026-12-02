@@ -162,6 +162,10 @@ Breaking one of these is how a wrong number reaches a document.
 8. **Snapshot ids go through `snapshot.ParseID`** (`YYYY-MM-DD`, `YYYY-MM-DDTHHMM`,
    `YYYY-MM-DDTHH:MM`). Nothing derives an as-of date from the clock (B1, B3).
 9. **Legs before `campaign_start` (2026-08-19) are excluded** from realized premium.
+   That is by open date, the wheel's rule. A spreads book filters by close date instead
+   (`strategy.CampaignByClose`, `ledger.Input.CampaignByClose`): a leg counts if it closed on or after
+   `campaign_start`, and a leg still open always counts, because a broker books a spread's realized
+   P&L when it closes (Branon, 12/02).
 
 ## Bugs behind the invariants (B1–B8)
 

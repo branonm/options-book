@@ -21,6 +21,9 @@ import (
 //	open  10/06  sell 2 $50p @ 1.20, buy 2 $48p @ 0.40   +240 − 80 = +160
 //	close 10/20  buy 2 $50p @ 0.50, sell 2 $48p @ 0.10  −100 + 20 =  −80
 //	realized     +160 − 80 = $80
+//
+// plus a spread opened 9/18, before the 10/02 campaign start, and closed 10/07: +65 − 30 = $35. A
+// broker books it at the close, so a spreads book counts it, $115 in all.
 func spreadsFixture(t *testing.T) (*config.Book, snapshot.At) {
 	t.Helper()
 	root := filepath.Join("testdata", "spreads")
@@ -53,17 +56,17 @@ func TestSpreadsReconcileThroughTheGenericLedger(t *testing.T) {
 	}
 
 	var b bytes.Buffer
-	code, err := Reconcile(&b, cfg, at, asOf, pnl("80"), false)
+	code, err := Reconcile(&b, cfg, at, asOf, pnl("115"), false)
 	if err != nil || code != 0 {
 		t.Fatalf("matching P&L: code %d, err %v\n%s", code, err, b.String())
 	}
-	if !strings.Contains(b.String(), "margin") || !strings.Contains(b.String(), "$80.00") || !strings.Contains(b.String(), "✓") {
+	if !strings.Contains(b.String(), "margin") || !strings.Contains(b.String(), "$115.00") || !strings.Contains(b.String(), "✓") {
 		t.Errorf("reconcile output:\n%s", b.String())
 	}
 
 	b.Reset()
-	if code, err = Reconcile(&b, cfg, at, asOf, pnl("75"), false); err != nil || code != 1 || !strings.Contains(b.String(), "MISMATCH") {
-		t.Errorf("a $5 difference: code %d, err %v\n%s", code, err, b.String())
+	if code, err = Reconcile(&b, cfg, at, asOf, pnl("109"), false); err != nil || code != 1 || !strings.Contains(b.String(), "MISMATCH") {
+		t.Errorf("a $6 difference: code %d, err %v\n%s", code, err, b.String())
 	}
 }
 
