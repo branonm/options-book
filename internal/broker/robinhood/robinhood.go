@@ -203,7 +203,11 @@ func (Decoder) Bars(name string, body []byte) ([]broker.BarSeries, error) {
 	for _, s := range r.Data.Results {
 		bs := broker.BarSeries{Symbol: s.Symbol, Interval: s.Interval, Bounds: s.Bounds}
 		for _, b := range s.Bars {
-			bs.Bars = append(bs.Bars, broker.Bar{Start: b.BeginsAt, Close: broker.N(b.ClosePrice), Interpolated: b.Interpolated, Session: b.Session})
+			close := b.ClosePrice
+			if close == "" { // an index bar
+				close = b.CloseValue
+			}
+			bs.Bars = append(bs.Bars, broker.Bar{Start: b.BeginsAt, Close: broker.N(close), Interpolated: b.Interpolated, Session: b.Session})
 		}
 		out = append(out, bs)
 	}

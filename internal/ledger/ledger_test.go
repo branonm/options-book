@@ -443,3 +443,93 @@ func TestCampaignByCloseCountsASpreadThatClosedAfterTheStart(t *testing.T) {
 		t.Errorf("closed before the start: %d pre-campaign legs, want 2", l.PreCampaign)
 	}
 }
+
+// ---- cash-settled index options (item 6, step 5d)
+
+// idxSpread is a credit put spread on a cash-settled index: sell 2 $100p @2.75, buy 2 $98p @2.10.
+// Credit 275 − 210 = 0.65 a share, $130 for two. Both legs expire 2027-01-15.
+func idxSpread() broker.Order {
+	return multi("i1", "IDX", "2026-11-02T15:00:00Z", "sell:open:put:100.0000:2027-01-15:2.75:2", "buy:open:put:98.0000:2027-01-15:2.10:2")
+}
+
+func settle(t *testing.T, settlement string) map[string]Expiration {
+	t.Helper()
+	m := map[string]Expiration{}
+	for _, strike := range []string{"100", "98"} {
+		k := ContractKey{Symbol: "IDX", Type: "put", Strike: strike, Expiry: "2027-01-15"}
+		e, err := NewCashSettledExpiration(k, d(settlement), "test index bar")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m[k.String()] = e
+	}
+	return m
+}
+
+// At expiry what is left open settles for its intrinsic value: the short leg pays it and the long
+// leg receives it, and both ended at the expiration date.
+func TestCashSettledExpirySettlesIntrinsicValue(t *testing.T) {
+	for _, c := range []struct {
+		settlement, realized, why string
+	}{
+		{"101", "130", "both legs out of the money: the whole credit is kept"},
+		{"99", "-70", "the $100 put is 1 in the money: pays 100 × 1 × 2 = 200; 130 − 200"},
+		{"97", "-270", "both in the money: short pays 3 × 100 × 2 = 600, long receives 1 × 100 × 2 = 200; 130 − 600 + 200, the spread's max loss"},
+	} {
+		l, err := Build(Input{Account: "t", AsOf: "2027-02-01", CampaignStart: campaign, CampaignByClose: true, Orders: []broker.Order{idxSpread()}, Expirations: settle(t, c.settlement)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(t, "realized at "+c.settlement+" ("+c.why+")", l.Realized, c.realized)
+		if len(l.Legs) != 2 {
+			t.Fatalf("%d legs", len(l.Legs))
+		}
+		for _, lg := range l.Legs {
+			if lg.End != EndCashSettled || lg.OpenQty != 0 || lg.ClosedAt != "2027-01-15" {
+				t.Errorf("%s: end %s open %d closed %s", lg.Key, lg.End, lg.OpenQty, lg.ClosedAt)
+			}
+			last := lg.Fills[len(lg.Fills)-1]
+			if last.OrderID != "settlement:2027-01-15" || last.Effect != "close" || last.Qty != 2 {
+				t.Errorf("%s: settlement fill %+v", lg.Key, last)
+			}
+		}
+		if l.RealizedLegs != 2 || l.OpenCredit.Sign() != 0 {
+			t.Errorf("at %s: %d realized legs, open credit %s", c.settlement, l.RealizedLegs, l.OpenCredit)
+		}
+	}
+}
+
+// With no recorded settlement the contract stays unresolved, as any expired contract does.
+func TestCashSettledNeedsARecordedSettlement(t *testing.T) {
+	l, err := Build(Input{Account: "t", AsOf: "2027-02-01", CampaignStart: campaign, CampaignByClose: true, Orders: []broker.Order{idxSpread()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lg := range l.Legs {
+		if lg.End != EndExpired {
+			t.Errorf("%s: end %s, want %s until a settlement is recorded", lg.Key, lg.End, EndExpired)
+		}
+	}
+	if len(l.Warnings) != 2 {
+		t.Errorf("warnings: %v", l.Warnings)
+	}
+}
+
+func TestParseExpirationsTakesACashSettledRecord(t *testing.T) {
+	good := `{"contracts":[{"contract":"IDX $100p 2027-01-15","symbol":"IDX","type":"put","strike":"100","expiry":"2027-01-15","underlying_close":"97.5","outcome":"cash_settled","source":"t"}]}`
+	m, err := ParseExpirations("e.json", []byte(good))
+	if err != nil || len(m) != 1 {
+		t.Fatalf("good: %v", err)
+	}
+	if m["IDX $100p 2027-01-15"].Outcome != EndCashSettled {
+		t.Errorf("outcome %q", m["IDX $100p 2027-01-15"].Outcome)
+	}
+	// A settlement value is required, as a close is.
+	if _, err := ParseExpirations("e.json", []byte(strings.Replace(good, `"97.5"`, `"0"`, 1))); err == nil {
+		t.Error("a cash-settled record with no settlement value was accepted")
+	}
+	// A record that is not cash-settled is still derived from the close.
+	if _, err := ParseExpirations("e.json", []byte(strings.Replace(good, `"cash_settled"`, `"expired_worthless"`, 1))); err == nil {
+		t.Error("an ITM close recorded as worthless was accepted")
+	}
+}

@@ -43,7 +43,7 @@ func registerFetch(server *mcp.Server, s *tools) {
 		Description: "Each stored credential's secret version and, for Robinhood, when its access token expires and how many days are left. Never shows a token or key."},
 		expose(s.credStatus))
 	mcp.AddTool(server, &mcp.Tool{Name: "rh_read", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolp(true)},
-		Description: "Read-only pass-through to Robinhood's MCP server for ad-hoc lookups: one call to a get_ tool on the compiled allowlist, or get_earnings_calendar, get_earnings_results, get_equity_fundamentals or get_index_quotes. The response is stored verbatim (no snapshot) and returned exactly as Robinhood sent it; its sha256 is in the result."},
+		Description: "Read-only pass-through to Robinhood's MCP server for ad-hoc lookups: one call to a get_ tool on the compiled allowlist, or get_earnings_calendar, get_earnings_results, get_equity_fundamentals, get_index_quotes, get_indexes or get_index_historicals (an index's id, then its daily bars: how a cash-settled option's settlement value is read). The response is stored verbatim (no snapshot) and returned exactly as Robinhood sent it; its sha256 is in the result."},
 		expose(s.rhRead))
 	registerRecommend(server, s)
 }

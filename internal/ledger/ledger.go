@@ -51,6 +51,8 @@ const (
 	// Resolved from the underlying's close on the expiration date (history/expirations.json).
 	EndAssigned  = "assigned"          // finished in the money: shares called away (call) or bought (put)
 	EndWorthless = "expired_worthless" // finished out of the money
+	// A cash-settled index option settles to cash at the settlement value, never to shares.
+	EndCashSettled = "cash_settled"
 )
 
 // Fill is one order's contribution to a contract.
@@ -218,6 +220,10 @@ func Build(in Input) (*AccountLedger, error) {
 
 	for i := range out.Legs {
 		l := &out.Legs[i]
+		if l.End == EndExpired {
+			// Resolved before the totals: a cash settlement books cash on the leg.
+			resolveExpiration(l, in.Expirations)
+		}
 		l.Net = l.Credit.Sub(l.Debit)
 		l.PreCampaign = preCampaign(*l, in)
 		opened, openCash := int64(0), decimal.Zero
@@ -228,9 +234,6 @@ func Build(in Input) (*AccountLedger, error) {
 			}
 		}
 		l.FillPerShare = openCash.DivRound(decimal.NewFromInt(opened*100), DivPlaces)
-		if l.End == EndExpired {
-			resolveExpiration(l, in.Expirations)
-		}
 		switch {
 		case l.Long || l.MultiLeg:
 			// Not a wheel leg: the strategy that owns the order classifies it.

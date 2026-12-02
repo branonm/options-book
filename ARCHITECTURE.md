@@ -96,7 +96,7 @@ cmd/ob, cmd/agent-tools                 wiring, flags, output, exit codes
 | `internal/history` | The append-only order-version log, incremental pulls, exact prefix replay |
 | `internal/report` | The output of `ledger`, `checkin`, `ticket`, `recommend`, `book`, `diff`, `reconcile`, `db list`, `db show`: functions over a `snapshot.At` writing to an `io.Writer`. The CLI and `ob-mcp` both call them, which is what makes a tool byte-identical to the CLI (`recommend` has no CLI twin: it pulls a live chain, so only `ob-mcp` calls it) |
 | `internal/cred` | Phase 5 credential layer: `Provider` (`robinhood`, `alpaca-paper`), `Vault` over Secret Manager versions, `Rotate` (refresh under 48h left; keep at most two versions). Never prints a secret. The paper pin must equal `internal/alpaca`'s (tested there) |
-| `internal/rhmcp` | `ob-mcp`'s Robinhood MCP client. Only the 12 tools on `Allowlist`; a mutating name fails `TestAllowlistIsReadOnly` and panics at init. Returns `content[0].text` verbatim; follows `next` or refuses |
+| `internal/rhmcp` | `ob-mcp`'s Robinhood MCP client. Only the 12 tools on `Allowlist` (the wheel's pulls), plus the ad-hoc `rh_read` list (earnings, fundamentals, index quotes, `get_indexes` and `get_index_historicals`); a mutating name fails `TestAllowlistIsReadOnly` and panics at init. Returns `content[0].text` verbatim; follows `next` or refuses |
 | `internal/obmcp` | `ob-mcp`'s tools. Each figure-producing tool calls `report`, returns its text unchanged, and records a `run` (exit code and run id go in structured content only). The configuration in force is `Deps.config()`, never the `Books` and `Accounts` fields directly: `reload_config` (offered only with a config bucket) swaps it atomically after reading and parsing the whole new set, and a failed reload leaves it unchanged (`reconfig.go`) |
 | `internal/gauth` | Google sign-in for `ob-mcp`: protected-resource metadata, the token + allowed-account check, source logged never gated (B6). Copied from the phase 1 spike |
 | `internal/store` | The store's collections behind a create-only `DB` with two backends: `Postgres` (`postgres.go`, one `doc` table from `postgres_schema.sql`; `NewCloudSQL` reaches Cloud SQL through the Go connector with IAM sign-in, no password) and `Mem` for tests. Cloud SQL is the only store, and the code's and Terraform's default. `ImportRepo` from today's files; `Open` reads the store back as the repo layout (an `fs.FS` Source) and refuses it on any hash, chain or seal mismatch; `Export` / `ImportExport` / `Verify`. `storetest.Sources` gives tests every source |
@@ -124,6 +124,12 @@ Get these right and the code reads easily; get them wrong and the figures are wr
   order is **unresolved** until `ob expirations` records the underlying's close for that
   date; resolved it becomes assigned (call: close > strike) or expired worthless. An
   unresolved leg is a check-in defect (`expiration_unresolved`), never a guess.
+  An index option that settles to cash (a spreads book names such symbols in `cash_settled_symbols`)
+  resolves instead to **`cash_settled`**: the record's close is the settlement value (the index's close on the
+  expiration date, from `get_indexes` then `get_index_historicals`), and what is left open settles for its
+  intrinsic value, booked on the leg as a closing fill dated the expiration (a short leg pays it, a long leg
+  receives it). Nothing is ever assigned shares. The `bars` ingest takes `get_index_historicals` as well as
+  `get_equity_historicals`.
 - **Block** — `(account, symbol)`: the share holding the wheel writes calls against (the wheel's, built in `strategy/wheel/blocks.go`, not the ledger's).
   Premium is the net premium of all non-acquisition legs on the symbol since the block
   started, **including open legs' credit**. After a full call-away the block restarts the

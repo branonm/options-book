@@ -464,3 +464,42 @@ func TestUnresolvedExpiryIsADefect(t *testing.T) {
 		t.Errorf("expiration_unresolved: %s", names(fs))
 	}
 }
+
+// ---- cash-settled expiry (step 5d, stage 3)
+
+// A spread on a cash-settled index that ran through expiry settles to cash: it closes at the
+// expiration date, its realized figure is the credit less the intrinsic value paid at settlement,
+// and it raises neither an unresolved-expiry defect nor a legging-out one.
+func TestCashSettledSpreadClosesAtExpiry(t *testing.T) {
+	r := testRules(t)
+	order := multi("i1", "IDX", "2026-11-02T15:00:00Z", "sell:open:put:100.0000:2027-01-15:2.75:2", "buy:open:put:98.0000:2027-01-15:2.10:2")
+	exps := map[string]ledger.Expiration{}
+	for _, strike := range []string{"100", "98"} {
+		k := ledger.ContractKey{Symbol: "IDX", Type: "put", Strike: strike, Expiry: "2027-01-15"}
+		e, err := ledger.NewCashSettledExpiration(k, d("99"), "test index bar")
+		if err != nil {
+			t.Fatal(err)
+		}
+		exps[k.String()] = e
+	}
+	l, err := ledger.Build(ledger.Input{Account: "x", AsOf: "2027-02-01", CampaignStart: campaign, CampaignByClose: true, Orders: []broker.Order{order}, Expirations: exps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Account{Name: "x", Ledger: l, openOrdersKnown: true, positionsKnown: true, quotes: map[string]broker.OptionQuote{}}
+	a.Spreads, a.Singles = build(l)
+	s := a.Spreads[0]
+	// Credit +130; settled at 99 the $100 put is 1 in the money: 100 × 1 × 2 = 200 paid. Net −70.
+	if s.IsOpen() || s.ClosedAt() != "2027-01-15" || !s.Realized().Equal(d("-70")) {
+		t.Errorf("open %v closed %q realized %s, want closed 2027-01-15 at -70", s.IsOpen(), s.ClosedAt(), s.Realized())
+	}
+	fs, _ := a.Check(r, asOf("2027-02-01"))
+	for _, bad := range []string{"expiration_unresolved", "legged_out", "target_missing"} {
+		if find(fs, bad) != nil {
+			t.Errorf("a settled spread raised %s", bad)
+		}
+	}
+	if rows := a.Closed(); len(rows) != 1 || rows[0].Day != "2027-01-15" || !rows[0].Realized.Equal(d("-70")) {
+		t.Errorf("closed rows: %+v", rows)
+	}
+}

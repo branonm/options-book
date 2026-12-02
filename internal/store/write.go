@@ -129,7 +129,10 @@ func IngestResponse(ctx context.Context, db DB, in Ingest, now time.Time) (*Inge
 		}
 		source = in.Source
 	}
-	if source == "robinhood" && in.Call != call {
+	// Day bars come from get_equity_historicals, or, for a cash-settled index, get_index_historicals
+	// (item 6, step 5d); no other role takes a second call.
+	indexBars := in.Role == RoleBars && in.Call == "get_index_historicals"
+	if source == "robinhood" && in.Call != call && !indexBars {
 		return nil, fmt.Errorf("role %s comes from %s, not %q", in.Role, call, in.Call)
 	}
 	if !in.Verbatim && strings.TrimSpace(in.Note) == "" {

@@ -22,8 +22,10 @@ type Expiration struct {
 	Strike   decimal.Decimal `json:"strike"`
 	Expiry   string          `json:"expiry"`
 	Close    decimal.Decimal `json:"underlying_close"`
-	Outcome  string          `json:"outcome"` // "assigned" or "expired_worthless", derived and checked on load
-	Source   string          `json:"source"`
+	// Outcome is "assigned" or "expired_worthless" (derived from the close and checked on load), or
+	// "cash_settled": an index option that settles to cash, with Close the settlement value.
+	Outcome string `json:"outcome"`
+	Source  string `json:"source"`
 }
 
 // Outcome derives assigned / expired_worthless from the close.
@@ -81,7 +83,10 @@ func ParseExpirations(path string, b []byte) (map[string]Expiration, error) {
 		if _, err := time.Parse("2006-01-02", e.Expiry); err != nil || !e.Close.IsPositive() {
 			return nil, fmt.Errorf("%s: %s needs an expiry date and a positive close", path, key)
 		}
-		if d := e.derive(); e.Outcome != d {
+		if e.Outcome == EndCashSettled {
+			// Whether an underlying settles to cash is the book's fact, not the close's: a record that
+			// says so is taken at its word, as long as it has a settlement value (checked above).
+		} else if d := e.derive(); e.Outcome != d {
 			return nil, fmt.Errorf("%s: %s says %s but a close of %s against a %s strike means %s", path, key, e.Outcome, e.Close, e.Strike, d)
 		}
 		if _, dup := out[key]; dup {
@@ -103,12 +108,48 @@ func NewExpiration(k ContractKey, close decimal.Decimal, source string) (Expirat
 	return e, nil
 }
 
+// NewCashSettledExpiration builds a record for a cash-settled index option: settlement is the
+// index value the contract settled at (the close on the expiration date).
+func NewCashSettledExpiration(k ContractKey, settlement decimal.Decimal, source string) (Expiration, error) {
+	strike, err := decimal.NewFromString(k.Strike)
+	if err != nil {
+		return Expiration{}, err
+	}
+	return Expiration{Contract: k.String(), Symbol: k.Symbol, Type: k.Type, Strike: strike, Expiry: k.Expiry, Close: settlement, Outcome: EndCashSettled, Source: source}, nil
+}
+
+// intrinsic is what one share of the contract is worth at the settlement value.
+func (e Expiration) intrinsic() decimal.Decimal {
+	v := e.Close.Sub(e.Strike)
+	if e.Type == "put" {
+		v = e.Strike.Sub(e.Close)
+	}
+	if v.IsNegative() {
+		return decimal.Zero
+	}
+	return v
+}
+
 func resolveExpiration(l *Leg, exps map[string]Expiration) {
 	e, ok := exps[l.Key.String()]
 	if !ok {
 		return
 	}
 	l.End = e.Outcome
+	if l.End == EndCashSettled {
+		// What is left open settles for its intrinsic value: a short leg pays it, a long leg receives it.
+		// It is booked as a closing fill on the expiration date, so every reader of the legs treats it
+		// as it treats any other close.
+		cash := e.intrinsic().Mul(decimal.NewFromInt(100)).Mul(decimal.NewFromInt(l.OpenQty))
+		if !l.Long {
+			cash = cash.Neg()
+		}
+		l.Fills = append(l.Fills, Fill{OrderID: "settlement:" + l.Key.Expiry, OptionID: l.OptionID, Time: l.Key.Expiry + "T00:00:00Z", Effect: "close", Qty: l.OpenQty, Cash: cash})
+		l.addCash(cash)
+		l.OpenQty = 0
+		l.Note = fmt.Sprintf("cash settled at %s: %s $%s settled at %s, intrinsic %s a share", l.Key.Expiry, e.Symbol, e.Strike, e.Close, e.intrinsic())
+		return
+	}
 	if l.End == EndAssigned {
 		l.Note = fmt.Sprintf("assigned at expiration: %s closed %s vs %s strike", e.Symbol, e.Close, e.Strike)
 	} else {
