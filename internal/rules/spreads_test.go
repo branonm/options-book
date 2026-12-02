@@ -122,3 +122,33 @@ func TestParseSpreadsConstructionAndQuoteWindowAreOptionalButStrict(t *testing.T
 		}
 	}
 }
+
+func TestParseSpreadsReadingsAreOptionalButStrict(t *testing.T) {
+	full, err := rules.ParseSpreads("rules.json", []byte(rulestest.SpreadsJSON))
+	if err != nil || full.Readings == nil {
+		t.Fatalf("the example: %+v %v", full, err)
+	}
+	if d := full.Readings; d.MACDFast != 12 || d.MACDSlow != 26 || d.MACDSignal != 9 || d.RealizedVolDays != 20 || d.CorrelationDays != 60 || d.HistoryDays != 200 {
+		t.Errorf("readings: %+v", d)
+	}
+	// Absent, the file still loads: the form the bucket holds before the edit.
+	i := strings.Index(rulestest.SpreadsJSON, `  "readings"`)
+	j := strings.Index(rulestest.SpreadsJSON, `  "cash_settled_symbols"`)
+	r, err := rules.ParseSpreads("rules.json", []byte(rulestest.SpreadsJSON[:i]+rulestest.SpreadsJSON[j:]))
+	if err != nil || r.Readings != nil || r.Construction == nil {
+		t.Fatalf("without readings: %+v %v", r, err)
+	}
+	for name, c := range map[string]struct{ old, new string }{
+		"fast not below slow":    {`"macd_fast": 12`, `"macd_fast": 26`},
+		"no fast":                {`"macd_fast": 12`, `"macd_fast": 0`},
+		"no signal":              {`"macd_signal": 9`, `"macd_signal": 0`},
+		"a 1-day volatility":     {`"realized_vol_days": 20`, `"realized_vol_days": 1`},
+		"a 1-day correlation":    {`"correlation_days": 60`, `"correlation_days": 1`},
+		"no history":             {`"history_days": 200`, `"history_days": 0`},
+		"a field no check reads": {`"history_days": 200`, `"history_days": 200, "note": "x"`},
+	} {
+		if _, err := rules.ParseSpreads("rules.json", []byte(strings.Replace(rulestest.SpreadsJSON, c.old, c.new, 1))); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

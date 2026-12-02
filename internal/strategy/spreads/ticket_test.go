@@ -70,8 +70,9 @@ func TestTicketAcceptsAGoodSpread(t *testing.T) {
 	if len(tk.Warnings) != 0 {
 		t.Errorf("warnings on a limit at the mid: %v", tk.Warnings)
 	}
-	if !strings.Contains(tk.IVOverRV, "judgment") || !strings.Contains(tk.MACD, "judgment") || !strings.Contains(tk.Correlation, "judgment") {
-		t.Errorf("the reported readings must say they are judgment: %q %q %q", tk.IVOverRV, tk.MACD, tk.Correlation)
+	// With no closes supplied the readings say so, and are labelled judgment either way.
+	if tk.Readings.Judgment != Judgment || tk.Readings.MACD != nil || tk.Readings.IVOverRV != nil || len(tk.Readings.Notes) == 0 {
+		t.Errorf("readings with no closes: %+v", tk.Readings)
 	}
 	rec := tk.Record("2026-11-10T15:00:00Z", []string{"manual"}, []string{strings.Repeat("a", 64)})
 	if err := func() error { rec.ID = "x|00000001"; return rec.Check() }(); err != nil {

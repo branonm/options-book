@@ -565,3 +565,51 @@ func withBroker(at snapshot.At, name string) snapshot.At {
 	at.Broker = name
 	return at
 }
+
+// LatestSealedFor is the most recently sealed snapshot that holds a stored response for every named
+// account. A snapshot belongs to one book's pull, so the latest seal overall may be another book's and
+// hold none of these accounts; a ticket for a book's account has to read its own book's positions.
+func LatestSealedFor(ctx context.Context, db DB, accounts []string) (id, sealedAt string, err error) {
+	if len(accounts) == 0 {
+		return LatestSealed(ctx, db)
+	}
+	members, err := db.List(ctx, CMember)
+	if err != nil {
+		return "", "", err
+	}
+	has := map[string]map[string]bool{} // snapshot id → accounts with a member in it
+	for _, m := range members {
+		snap, _ := m.Doc["snapshot_id"].(string)
+		acct, _ := m.Doc["account"].(string)
+		if snap == "" || acct == "" {
+			continue
+		}
+		if has[snap] == nil {
+			has[snap] = map[string]bool{}
+		}
+		has[snap][acct] = true
+	}
+	seals, err := db.List(ctx, CSeal)
+	if err != nil {
+		return "", "", err
+	}
+	for _, it := range seals {
+		at, _ := it.Doc["sealed_at"].(string)
+		if at <= sealedAt {
+			continue
+		}
+		all := true
+		for _, a := range accounts {
+			if !has[it.ID][a] {
+				all = false
+			}
+		}
+		if all {
+			id, sealedAt = it.ID, at
+		}
+	}
+	if id == "" {
+		return "", "", fmt.Errorf("no sealed snapshot holds %s", strings.Join(accounts, ", "))
+	}
+	return id, sealedAt, nil
+}

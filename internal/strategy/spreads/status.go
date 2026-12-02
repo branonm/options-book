@@ -167,3 +167,19 @@ func (a *Account) Trigger(s *Spread, r *rules.SpreadsRules, credit decimal.Decim
 	}
 	return r.LossTriggerPrice(credit), false
 }
+
+// OpenUnderlyings are the underlyings of the spreads still open, each once, sorted.
+func (b *Book) OpenUnderlyings() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range b.Accounts {
+		for _, s := range a.Spreads {
+			if s.IsOpen() && !seen[s.Underlying] {
+				seen[s.Underlying] = true
+				out = append(out, s.Underlying)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}

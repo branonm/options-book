@@ -200,6 +200,11 @@ type Bar struct {
 	Session      string
 }
 
+// Index is a market index as the broker lists it.
+type Index struct {
+	ID, Symbol, State string
+}
+
 // BarSeries is one symbol's bars.
 type BarSeries struct {
 	Symbol, Interval, Bounds string
@@ -220,6 +225,7 @@ type Decoder interface {
 	Instruments(name string, body []byte) ([]Instrument, error)
 	RealizedPnL(name string, body []byte) (RealizedPnL, error)
 	Bars(name string, body []byte) ([]BarSeries, error)
+	Indexes(name string, body []byte) ([]Index, error) // a market-index lookup: the id its history is asked for by
 }
 
 var (

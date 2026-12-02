@@ -75,6 +75,11 @@ type SpreadsRules struct {
 	Construction *SpreadConstruction `json:"construction"`
 	QuoteWindow  *SpreadQuoteWindow  `json:"quote_window"`
 
+	// Readings are the windows of the figures a ticket reports and does not gate on (step 5f): the daily
+	// MACD, the realized volatility behind IV ÷ RV, and the correlation with open spreads. Optional in the
+	// file for the same reason: without them a ticket says it did not compute the readings.
+	Readings *SpreadReadings `json:"readings"`
+
 	// CashSettledSymbols are underlyings whose options are European-style and settle
 	// to cash (e.g. XSP): no early assignment, and expiry settles at the index value.
 	CashSettledSymbols []string `json:"cash_settled_symbols"`
@@ -93,6 +98,18 @@ type SpreadConstruction struct {
 	MinCreditToWidth decimal.Decimal `json:"min_credit_to_width"`
 	MaxCreditToWidth decimal.Decimal `json:"max_credit_to_width"`
 	MinWidthForRatio decimal.Decimal `json:"min_width_for_ratio"`
+}
+
+// SpreadReadings: every window is in trading days of daily closes, and HistoryDays is how many
+// calendar days of bars a ticket fetches to fill the longest of them.
+type SpreadReadings struct {
+	Rule            string `json:"rule"`
+	MACDFast        int    `json:"macd_fast"`
+	MACDSlow        int    `json:"macd_slow"`
+	MACDSignal      int    `json:"macd_signal"`
+	RealizedVolDays int    `json:"realized_vol_days"`
+	CorrelationDays int    `json:"correlation_days"`
+	HistoryDays     int    `json:"history_days"`
 }
 
 // SpreadQuoteWindow is the session a quote must come from to be a price (Hard constraint 7).
@@ -175,6 +192,16 @@ func ParseSpreads(path string, b []byte) (*SpreadsRules, error) {
 			return nil, fmt.Errorf("%s: construction needs 0 < min_credit_to_width < max_credit_to_width <= 1", path)
 		case !c.MinWidthForRatio.IsPositive():
 			return nil, fmt.Errorf("%s: construction.min_width_for_ratio must be > 0", path)
+		}
+	}
+	if d := r.Readings; d != nil {
+		switch {
+		case d.MACDFast < 1 || d.MACDFast >= d.MACDSlow || d.MACDSignal < 1:
+			return nil, fmt.Errorf("%s: readings needs 1 <= macd_fast < macd_slow and macd_signal >= 1", path)
+		case d.RealizedVolDays < 2 || d.CorrelationDays < 2:
+			return nil, fmt.Errorf("%s: readings.realized_vol_days and correlation_days must be at least 2", path)
+		case d.HistoryDays < 1:
+			return nil, fmt.Errorf("%s: readings.history_days must be > 0", path)
 		}
 	}
 	if q := r.QuoteWindow; q != nil {

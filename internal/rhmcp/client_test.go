@@ -203,3 +203,34 @@ func TestPagesFollowNext(t *testing.T) {
 		t.Errorf("unpageable: %v", err)
 	}
 }
+
+// The ticket's read list is the wheel's Allowlist plus exactly two index reads (item 6, step 5f, decision 25).
+// Any other name fails here until it is named, so the list cannot grow unnoticed.
+func TestTicketReadsAreTheAllowlistAndTwoIndexReads(t *testing.T) {
+	want := append(append([]string{}, Allowlist...), "get_indexes", "get_index_historicals")
+	if fmt.Sprint(TicketReads()) != fmt.Sprint(want) {
+		t.Errorf("ticket reads are %v, want exactly %v", TicketReads(), want)
+	}
+	if err := CheckAllowlist(TicketReads()); err != nil {
+		t.Error(err)
+	}
+	for _, ok := range []string{"get_equity_historicals", "get_indexes", "get_index_historicals", "get_option_quotes"} {
+		if !TicketAllowed(ok) {
+			t.Errorf("%s is not a ticket read", ok)
+		}
+	}
+	// The rest of rh_read's list stays out of the ticket, and so does anything that mutates.
+	for _, no := range []string{"get_earnings_calendar", "get_index_quotes", "get_equity_fundamentals", "place_option_order", "cancel_option_order", "search"} {
+		if TicketAllowed(no) {
+			t.Errorf("%s is a ticket read", no)
+		}
+	}
+	// fetch_snapshot's list does not widen: the two index reads are not on the Allowlist.
+	for _, n := range TicketIndexReads {
+		for _, a := range Allowlist {
+			if a == n {
+				t.Errorf("%s is on the wheel's Allowlist", n)
+			}
+		}
+	}
+}

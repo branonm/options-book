@@ -194,6 +194,18 @@ func (Decoder) RealizedPnL(name string, body []byte) (broker.RealizedPnL, error)
 	return broker.RealizedPnL{Window: r.Data.Window, Total: broker.N(r.Data.TotalReturns)}, nil
 }
 
+func (Decoder) Indexes(name string, body []byte) ([]broker.Index, error) {
+	var r rh.IndexesResponse
+	if err := rh.DecodeJSON(name, body, &r); err != nil {
+		return nil, err
+	}
+	var out []broker.Index
+	for _, x := range r.Data.Indexes {
+		out = append(out, broker.Index{ID: x.ID, Symbol: x.Symbol, State: x.State})
+	}
+	return out, nil
+}
+
 func (Decoder) Bars(name string, body []byte) ([]broker.BarSeries, error) {
 	var r rh.EquityHistoricalsResponse
 	if err := rh.DecodeJSON(name, body, &r); err != nil {

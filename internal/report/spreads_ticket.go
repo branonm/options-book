@@ -11,6 +11,7 @@ import (
 	"github.com/branonm/options-book/internal/broker"
 	"github.com/branonm/options-book/internal/config"
 	"github.com/branonm/options-book/internal/format"
+	"github.com/branonm/options-book/internal/indicators"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/strategy/spreads"
@@ -25,6 +26,7 @@ type SpreadRequest struct {
 	LossTrigger *decimal.Decimal
 	Spot        *decimal.Decimal
 	FetchedAt   string
+	Readings    *spreads.ReadingInputs // daily closes for the readings, when the server fetched them
 }
 
 // SpreadTicket evaluates a proposed credit spread against the book's snapshot (positions, equity, the
@@ -54,7 +56,7 @@ func SpreadTicket(cfg *config.Book, r *rules.SpreadsRules, at snapshot.At, asOf 
 		return nil, nil, fmt.Errorf("no account %q in the %s book's snapshot", req.Account, cfg.Name)
 	}
 	t := acct.Ticket(r, asOf, spreads.Proposal{Account: req.Account, Short: req.Short, Long: req.Long, Qty: req.Qty, Limit: req.Limit,
-		LossTrigger: req.LossTrigger, Spot: req.Spot, FetchedAt: req.FetchedAt})
+		LossTrigger: req.LossTrigger, Spot: req.Spot, FetchedAt: req.FetchedAt, Readings: req.Readings})
 	return t, BuildSpreadExecution(cfg, t, snap), nil
 }
 
@@ -222,9 +224,7 @@ func PrintSpreadTicket(w io.Writer, t *spreads.Ticket, ex *SpreadExecution) {
 		stated = "stated on this ticket"
 	}
 	row("Loss trigger", fmt.Sprintf("cost to close at the mid reaches %s (%s); recorded with the ticket", format.Price(t.LossTrigger), stated))
-	row("IV ÷ RV", t.IVOverRV)
-	row("MACD histogram", t.MACD)
-	row("Correlation", t.Correlation)
+	printReadings(row, t.Readings)
 	if ex != nil {
 		printSpreadExecution(w, ex)
 	}
@@ -263,4 +263,87 @@ type SpreadTicketJSON struct {
 	*spreads.Ticket
 	Execution *SpreadExecution `json:"execution,omitempty"`
 	Recorded  string           `json:"recorded_as,omitempty"`
+}
+
+// printReadings prints the three readings the ticket reports and never gates on, each saying so, and a line
+// for every reading that could not be computed.
+func printReadings(row func(label, text string), r spreads.Readings) {
+	said := func(s string) string { return s + "; " + r.Judgment }
+	if r.IVOverRV != nil {
+		row("IV ÷ RV", said(fmt.Sprintf("%s = short-leg implied volatility %s ÷ %d-day realized volatility %s", format.Fixed(*r.IVOverRV, 2), format.Pct(*r.ShortIV), r.RealizedVolDays, format.Pct(*r.RealizedVol))))
+	} else {
+		row("IV ÷ RV", said("not computed"))
+	}
+	if m := r.MACD; m != nil {
+		row("MACD histogram", said(fmt.Sprintf("%s, %s (MACD %s on daily closes through %s)", format.Fixed(m.Histogram, 4), m.Direction, r.MACDPeriods, r.ThroughDate)))
+	} else {
+		row("MACD histogram", said("not computed"))
+	}
+	switch {
+	case len(r.Correlations) > 0:
+		var parts []string
+		for _, c := range r.Correlations {
+			p := fmt.Sprintf("%s with %s", format.Fixed(c.Value, 2), c.With)
+			if c.Same {
+				p += " (the same underlying)"
+			}
+			parts = append(parts, p)
+		}
+		row("Correlation", said(strings.Join(parts, ", ")+fmt.Sprintf(", daily returns over %d days", r.CorrelationDays)))
+	default:
+		row("Correlation", said("no open spread to compare with, or none computed"))
+	}
+	for _, n := range r.Notes {
+		row("Reading note", n)
+	}
+}
+
+// OpenSpreadUnderlyings are the underlyings of the spreads open in a spreads book at the snapshot, each
+// once, sorted: what a new ticket's correlation reading compares with (step 5f).
+func OpenSpreadUnderlyings(cfg *config.Book, at snapshot.At, asOf time.Time) ([]string, error) {
+	var names []string
+	for _, a := range cfg.Accounts {
+		names = append(names, a.Name)
+	}
+	at.Broker = cfg.Source()
+	snap, err := snapshot.LoadAt(at, names)
+	if err != nil {
+		return nil, err
+	}
+	bk, err := spreads.Assemble(cfg, snap, asOf)
+	if err != nil {
+		return nil, err
+	}
+	return bk.OpenUnderlyings(), nil
+}
+
+// DailyCloses are a day-bar series' closes, oldest first, dated by the bar's own day (the bar's start, a
+// UTC day label). A bar Robinhood synthesized to fill a gap carries no new information and is left out, and
+// so is any bar from the quote's own day or later: the readings run through the last completed session, so
+// they reproduce from the stored bars whenever the ticket ran. Bars that are not whole regular-session days
+// are refused, not read.
+func DailyCloses(s broker.BarSeries, before time.Time) ([]indicators.Bar, error) {
+	if s.Interval != "" && s.Interval != "day" {
+		return nil, fmt.Errorf("%s bars are %q; the readings need day bars", s.Symbol, s.Interval)
+	}
+	if s.Bounds != "" && s.Bounds != "regular" {
+		return nil, fmt.Errorf("%s bars are %q; the readings need regular-session bars", s.Symbol, s.Bounds)
+	}
+	var out []indicators.Bar
+	cutoff := before.Format("2006-01-02")
+	for _, b := range s.Bars {
+		if b.Interpolated || len(b.Start) < 10 {
+			continue
+		}
+		day := b.Start[:10]
+		if day >= cutoff {
+			continue
+		}
+		v, err := decimal.NewFromString(b.Close.Text)
+		if err != nil {
+			return nil, fmt.Errorf("%s %s close: %w", s.Symbol, day, err)
+		}
+		out = append(out, indicators.Bar{Date: day, Close: v})
+	}
+	return indicators.Closes(out), nil
 }

@@ -70,3 +70,6 @@ func Plural(n int, word string) string {
 	}
 	return fmt.Sprintf("%d %ss", n, word)
 }
+
+// Fixed is d to the given number of decimal places: a ratio or an indicator reading, which is not money.
+func Fixed(d decimal.Decimal, places int32) string { return d.StringFixed(places) }
