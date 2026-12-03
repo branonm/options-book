@@ -234,3 +234,41 @@ func TestAnthropicClientSendsTheRequest(t *testing.T) {
 		t.Error("no key must refuse before any request")
 	}
 }
+
+// A thinking block comes back from the API with an empty text when the display is
+// omitted, and must go back unchanged with its signature: dropping either made the
+// next call a 400 ("thinking: Field required"), which stopped a real baseline.
+func TestThinkingBlocksSurviveTheRoundTrip(t *testing.T) {
+	var second string
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		b := make([]byte, r.ContentLength)
+		r.Body.Read(b)
+		if calls == 1 {
+			w.Write([]byte(`{"content":[{"type":"thinking","thinking":"","signature":"sig-1"},{"type":"redacted_thinking","data":"enc-2"},{"type":"tool_use","id":"t1","name":"checkin","input":{}}],"stop_reason":"tool_use","usage":{}}`))
+			return
+		}
+		second = string(b)
+		w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{}}`))
+	}))
+	defer srv.Close()
+	a := &Anthropic{Key: "k", BaseURL: srv.URL, HTTP: srv.Client()}
+	first, err := a.Complete(context.Background(), Request{Model: "m", MaxTokens: 5, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "q"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []Message{
+		{Role: "user", Content: []Block{{Type: "text", Text: "q"}}},
+		{Role: "assistant", Content: first.Content},
+		{Role: "user", Content: []Block{{Type: "tool_result", ToolUseID: "t1", Content: "r"}}},
+	}
+	if _, err := a.Complete(context.Background(), Request{Model: "m", MaxTokens: 5, Messages: msgs}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"type":"thinking","thinking":"","signature":"sig-1"`, `"type":"redacted_thinking","data":"enc-2"`} {
+		if !strings.Contains(second, want) {
+			t.Errorf("the replayed assistant message lost %s:\n%s", want, second)
+		}
+	}
+}

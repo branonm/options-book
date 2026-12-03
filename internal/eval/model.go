@@ -26,6 +26,15 @@ type Block struct {
 	ToolUseID string          `json:"tool_use_id,omitempty"` // tool_result
 	Content   string          `json:"content,omitempty"`     // tool_result
 	IsError   bool            `json:"is_error,omitempty"`    // tool_result
+
+	// A thinking block must be sent back exactly as it came, or the next call is
+	// refused (a 400, "thinking: Field required"). Thinking is a pointer so a block
+	// whose text is empty (the display is omitted by default) still carries the
+	// field; Signature is what the API checks; Data is a redacted_thinking block's
+	// payload.
+	Thinking  *string `json:"thinking,omitempty"`  // thinking
+	Signature string  `json:"signature,omitempty"` // thinking
+	Data      string  `json:"data,omitempty"`      // redacted_thinking
 }
 
 // Message is one turn.
