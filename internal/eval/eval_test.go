@@ -550,3 +550,46 @@ func TestSmallPricesMustAppear(t *testing.T) {
 		t.Errorf("a price under 10 must appear, not be derived: %+v", r)
 	}
 }
+
+// The first baseline (12/03) failed whole cases on how dates were read, not on the model:
+// a month-day the book itself prints (`10/8`) was never an allowed figure, `12/18/26`
+// read as `12/18` and a stray `26`, and `Jan-15` read as two loose numbers.
+func TestFigureDatesAsTheToolsPrintThem(t *testing.T) {
+	// The book prints a closed date with no year, and the answer copies it.
+	book := "| Default | 10/8 | IWM $282/$272p 2026-11-06 | 1 | 10/2 | -$155.00 |\n| Default | 10/9 | XSP $750/$745p 2026-10-30 | 1 | 9/22 | +$31.00 |"
+	if r := ScoreFigures("Closed 10/8 and 10/9; the XSP spread opened 9/22.", book); !r.Pass {
+		t.Errorf("a month-day copied from the tool output must match: %+v", r)
+	}
+	if r := ScoreFigures("The IWM spread closed 10/10.", book); r.Pass {
+		t.Errorf("a month-day the tools never print must still fail: %+v", r)
+	}
+
+	// A two-digit year, in the answer and in the tool output.
+	tool := "XLV $185c 12/18 | KRE $76c 1/15/27 | If called: XLV $185c 2026-12-18"
+	for _, ans := range []string{"XLV expires 12/18/26", "KRE expires 1/15/27", "KRE expires 2027-01-15"} {
+		if r := ScoreFigures(ans, tool); !r.Pass {
+			t.Errorf("%q should match: %+v", ans, r)
+		}
+	}
+	for _, ans := range []string{"XLV expires 12/19/26", "KRE expires 1/15/28"} {
+		if r := ScoreFigures(ans, tool); r.Pass {
+			t.Errorf("%q should fail: %+v", ans, r)
+		}
+	}
+
+	// A month name joined to the day by a hyphen, with or without a year.
+	chain := "2026-12-18 2027-01-15 2027-06-17"
+	if r := ScoreFigures("Dec-18, Jan-15 and Jun-17-2027", chain); !r.Pass {
+		t.Errorf("hyphenated month-day forms must match: %+v", r)
+	}
+	for _, ans := range []string{"Jan-16", "Jun-17-2026"} {
+		if r := ScoreFigures(ans, chain); r.Pass {
+			t.Errorf("%q should fail: %+v", ans, r)
+		}
+	}
+
+	// A plain number next to a month name is not swallowed as a day.
+	if r := ScoreFigures("Dec-2026 had 77 fills", "2026-12-18 and 5 fills"); r.Pass {
+		t.Errorf("an invented count must still fail: %+v", r)
+	}
+}

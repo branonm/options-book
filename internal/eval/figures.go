@@ -18,9 +18,11 @@ import (
 //     `1234.5` and `$1234.50` are the same figure. A `$`, `%` or minus sign is
 //     dropped before comparing, so a figure matches by magnitude: the grader does
 //     not check a sign (a known limit, below).
-//   - A date is normalized to ISO (`2026-12-18`); so are `Dec 18, 2026` and
-//     `12/18/2026`. A month and day with no year (`12/18`, `Dec 18`) matches any
-//     date of that month and day in the allowed text. A snapshot id such as
+//   - A date is normalized to ISO (`2026-12-18`); so are `Dec 18, 2026`,
+//     `Dec-18-2026`, `12/18/2026` and `12/18/26`. A month and day with no year
+//     (`12/18`, `Dec 18`, `Dec-18`) matches any date of that month and day in the
+//     allowed text, and a month-day the tools themselves print (the book's
+//     `10/8`) is allowed too. A snapshot id such as
 //     `2026-11-17T1645` is one token.
 //   - An OCC symbol is a token matched as text.
 //   - A figure the agent derived passes only if the grader recomputes it from
@@ -57,8 +59,8 @@ type token struct {
 var (
 	reOCC      = regexp.MustCompile(`\b[A-Z]{1,6}\d{6}[CP]\d{8}\b`)
 	reISO      = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:T\d{2}:?\d{2})?`)
-	reMonthD   = regexp.MustCompile(`(?i)\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b`)
-	reSlash    = regexp.MustCompile(`\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b`)
+	reMonthD   = regexp.MustCompile(`(?i)\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s-]+(\d{1,2})(?:st|nd|rd|th)?(?:[,\s-]+(\d{4}))?\b`)
+	reSlash    = regexp.MustCompile(`\b(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b`)
 	reNum      = regexp.MustCompile(`\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?`)
 	reListMark = regexp.MustCompile(`(?m)^\s*\d+[.)]\s`)
 )
@@ -155,6 +157,9 @@ func extract(s string) []token {
 }
 
 func dateToken(raw, year, mon, day string) token {
+	if len(year) == 2 { // 1/15/27 is 2027-01-15
+		year = "20" + year
+	}
 	if year == "" {
 		return token{Kind: kindMonthDay, Raw: raw, Key: mon + "-" + day}
 	}
@@ -182,6 +187,10 @@ func newAllowed(texts ...string) *allowedSet {
 					a.dates[t.Key[:10]] = true
 				}
 				a.monthDay[t.Key[5:10]] = true
+			case kindMonthDay:
+				// A date the tools print with no year (the book's `10/8`) is itself an
+				// allowed month-day, so an answer that copies it matches.
+				a.monthDay[t.Key] = true
 			case kindOCC:
 				a.occ[t.Key] = true
 			}
