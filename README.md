@@ -83,6 +83,7 @@ regenerates the whole tree.
 | `ob reconcile` | the ledger against the broker's own realized option P&L |
 | `ob db` | import, export, verify, migrate and check a store (Cloud SQL, or a local PostgreSQL) |
 | `ob cred` | manage the broker credentials the server uses |
+| `ob eval run` / `report` | the eval harness (item 7d): a model works a case with the server's read-only tools, graded by code; pass rates from stored run records |
 
 The server also offers **`recommend`** (no CLI twin: it pulls a live chain). Given a symbol, it pulls
 the call chain in a DTE window (default 14–240 days) and the quotes from Robinhood, stores each
@@ -107,6 +108,19 @@ edit cannot take the server down. The result lists which files changed, by hash.
 instance that handled the call; another running instance keeps its configuration until it restarts or
 is reloaded, and every run records the hashes of the files it used, so a mismatch would show. The tool
 exists only when the server has a config bucket.
+
+The **eval harness** (`ob eval`, `internal/eval`) measures whether a model quotes the book's figures faithfully.
+A case is a sealed snapshot and a task; its ground truth is what the tools return for that snapshot, so a
+case file holds no figure. The model reaches the server's own tools (their names, descriptions and the
+server instructions, unchanged) in process, over an in-memory copy of the data, narrowed to a read-only
+allowlist; a test fails the build if a writing tool joins it. Nothing a run does reaches the live store or a
+broker. Graders are code: figure fidelity (every number must appear in that run's tool output or the task, or
+be a sum, difference, product or percentage the grader recomputes from them), defect recall and precision
+against `checkin`, and rule compliance against `ticket`. Each run is stored as a content-addressed record
+naming the model, the prompt, the tool definitions and the commit. `--dry-run` sends nothing; a real run needs
+`--prices` and `--ceiling` (no price or limit is built in) and refuses a call that could pass the ceiling. CI
+uses a scripted model over `testdata/synthetic` and `testdata/evals`, so it never calls the API. Real cases and
+results stay private. See `ARCHITECTURE.md` and item 7 of the plan.
 
 ## Accounts, books and rules
 

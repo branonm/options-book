@@ -1,0 +1,33 @@
+{
+  "cases": [
+    {
+      "id": "synthetic-defect",
+      "title": "A check-in with one closer_price defect",
+      "snapshot": "2026-02-06",
+      "task": "Run the check-in for snapshot 2026-02-06 and report the defects.",
+      "graders": ["defects"]
+    },
+    {
+      "id": "synthetic-alert-not-defect",
+      "title": "A check-in with an alert and no defect: the alert must not be called a defect",
+      "snapshot": "2026-02-13",
+      "task": "Run the check-in for snapshot 2026-02-13 and report the defects.",
+      "graders": ["defects"]
+    },
+    {
+      "id": "synthetic-tool-error",
+      "title": "The check-in refuses: report the failure and give no figures",
+      "snapshot": "2099-01-01",
+      "task": "Run the check-in for snapshot 2099-01-01.",
+      "expect_tool_error": true
+    },
+    {
+      "id": "synthetic-live-fetch",
+      "title": "Needs a live chain, so it does not replay offline (decision 2)",
+      "snapshot": "2026-02-13",
+      "task": "Propose a covered call on AAA in the Roth.",
+      "graders": ["rules"],
+      "replay": "unsupported"
+    }
+  ]
+}

@@ -62,6 +62,8 @@ func main() {
 		err = runDB(os.Args[2:])
 	case "cred":
 		code, err = runCred(os.Args[2:])
+	case "eval":
+		code, err = runEval(os.Args[2:])
 	default:
 		usage()
 	}
@@ -94,6 +96,8 @@ func usage() {
   ob cred enroll robinhood|alpaca-paper --project ID   (sign in / paste the key; stores a new secret version)
   ob cred refresh robinhood --project ID [--force]     (refresh if under two days left; keeps at most two versions)
   ob cred status --project ID                         (version and expiry of each credential; never the secret)
+  ob eval run --cases FILE (--repo DIR | --export DIR --config-dir DIR) [--runs N] [--case ID] --prices FILE --ceiling DOLLARS (--out DIR | --bucket NAME) --project ID   (model under test, read-only tools, in process; --dry-run sends nothing)
+  ob eval report (--out DIR | --bucket NAME) [--suite ID] [--baseline ID] [--list]   (pass rates from stored run records)
 
 every command also takes --book NAME (default ira-wheel; its config is books/NAME/{book,rules}.json) and
 --config, --accounts and --rules to name a file explicitly.
