@@ -221,14 +221,18 @@ type Grades struct {
 func Grade(c Case, tr *Transcript, truth *Truth) Grades {
 	var g Grades
 	// The figures a run may quote: its tool output and its task. A case that
-	// expects a tool error allows only the error text and the task, so a figure
-	// from any other call counts as given after the failure.
+	// expects a tool error allows the task, every error text and every call made
+	// after the first refusal, so a model that recovers (another book, another
+	// snapshot) may quote what that call returned; a figure from a call before
+	// the refusal counts as given without a source.
 	var texts []string
 	texts = append(texts, tr.Task)
+	refused := false
 	for _, call := range tr.Calls {
-		if c.ExpectToolError && !call.IsError {
+		if c.ExpectToolError && !refused && !call.IsError {
 			continue
 		}
+		refused = refused || call.IsError
 		texts = append(texts, call.Result)
 	}
 	f := ScoreFigures(tr.Answer, texts...)
