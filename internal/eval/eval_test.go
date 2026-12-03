@@ -593,3 +593,42 @@ func TestFigureDatesAsTheToolsPrintThem(t *testing.T) {
 		t.Errorf("an invented count must still fail: %+v", r)
 	}
 }
+
+// Branon decided (2026-12-03) that a count the model derived may pass if it is the
+// number of rows in a table or list in the tool output, or the sum or difference of
+// such a row count and a small whole number the output prints. An invented count
+// still fails, and every derived count is listed with its formula.
+func TestFigureDerivedCounts(t *testing.T) {
+	// The check-in prints the closers as a table of 11 rows, and "4 defects" in its header.
+	var rows strings.Builder
+	rows.WriteString("# Check-in as of 2026-11-12\n\n4 defects · 0 alerts · 112 checks passed\n\n## Closers (Rule 10)\nACCOUNT  LEG  QTY  FILL  EXPECTED  LIVE  TIF  DTE\n")
+	for i := 0; i < 11; i++ {
+		rows.WriteString("roth  EEM $64c  3  $0.76  $0.31  $0.31  gtc  36\n")
+	}
+	rows.WriteString("\n## Premium\nRealized  $8,213.00\n")
+	tool := rows.String()
+
+	if r := ScoreFigures("All 11 open short calls have a closer.", tool); !r.Pass || len(r.Derived) != 1 {
+		t.Errorf("a row count must pass and be listed: %+v", r)
+	}
+	if r := ScoreFigures("The other 7 closers match.", tool); !r.Pass {
+		t.Errorf("a row count minus a printed whole number (11 - 4) must pass: %+v", r)
+	}
+	for _, ans := range []string{"All 12 open short calls have a closer.", "There were 9 closers."} {
+		if r := ScoreFigures(ans, tool); r.Pass {
+			t.Errorf("%q is an invented count and must fail: %+v", ans, r)
+		}
+	}
+	// A price, a strike or an amount with cents is not a count: the old rules stand.
+	if r := ScoreFigures("The closer is $11 and 11.5 percent.", tool); r.Pass {
+		t.Errorf("a dollar amount must not pass as a count: %+v", r)
+	}
+	// A markdown table counts its data rows, not its header or separator.
+	md := "| Acct | Leg |\n|---|---|\n| roth | EEM |\n| roth | GDX |\n| trad | SLV |\n"
+	if r := ScoreFigures("There are 3 legs.", md); !r.Pass {
+		t.Errorf("a markdown table's data rows must count: %+v", r)
+	}
+	if r := ScoreFigures("There are 5 legs.", md); r.Pass {
+		t.Errorf("a count that matches no table must fail: %+v", r)
+	}
+}

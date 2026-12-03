@@ -31,6 +31,11 @@ import (
 //     figure with two or more decimal places and a magnitude of at least 10, or a
 //     percentage, is checked this way; a price under 10, a strike or a count must
 //     appear. Each derived figure is listed with its formula.
+//   - A whole-number count passes if it equals the number of rows in a table or
+//     list in the tool output, or a row count plus or minus a printed whole number
+//     up to 50, or the sum or difference of two row counts (Branon, 2026-12-03). A
+//     block of one row is not a table. It is listed with its formula, so a chance
+//     match is visible; a count the tools never show still fails.
 //
 // A figure that is neither found nor recomputed fails the run.
 
@@ -172,10 +177,11 @@ type allowedSet struct {
 	dates    map[string]bool
 	monthDay map[string]bool
 	occ      map[string]bool
+	rows     map[int]string // counts of rows in the tables and lists shown (see rowCounts)
 }
 
 func newAllowed(texts ...string) *allowedSet {
-	a := &allowedSet{nums: map[string]decimal.Decimal{}, dates: map[string]bool{}, monthDay: map[string]bool{}, occ: map[string]bool{}}
+	a := &allowedSet{nums: map[string]decimal.Decimal{}, dates: map[string]bool{}, monthDay: map[string]bool{}, occ: map[string]bool{}, rows: rowCounts(texts)}
 	for _, s := range texts {
 		for _, t := range extract(s) {
 			switch t.Kind {
@@ -256,6 +262,10 @@ func ScoreFigures(answer string, allowedTexts ...string) FigureResult {
 				if f, ok := derive(t, vals); ok {
 					c.Status, c.Formula = "derived", f
 				}
+			} else if t.Dec == 0 && !t.Money {
+				if f, ok := deriveCount(t, allow); ok {
+					c.Status, c.Formula = "derived", f
+				}
 			}
 		}
 		res.Checks = append(res.Checks, c)
@@ -297,6 +307,100 @@ func derive(t token, vals []decimal.Decimal) (string, bool) {
 				if a.Div(b).Mul(hundred).Round(t.Dec).Equal(x) {
 					return fmt.Sprintf("%s / %s x 100", a, b), true
 				}
+			}
+		}
+	}
+	return "", false
+}
+
+// ---- derived counts (Branon, 2026-12-03) ----
+
+// maxCountOperand bounds the printed whole numbers a derived count may add to or
+// subtract from a row count: counts are small, and a larger number is an amount.
+const maxCountOperand = 50
+
+// rowCounts is every count of rows the allowed texts show, each with the words
+// that name it for the run record. A block is the lines between blank lines. A
+// markdown table counts its data rows (not the header or the separator); any
+// other block counts its lines after the leading title and header lines, which
+// are the lines that start with # or carry no digit, so each block yields exactly
+// one count and a count the tools never show does not pass.
+func rowCounts(texts []string) map[int]string {
+	out := map[int]string{}
+	add := func(n int, why string) {
+		// A block of one row is a line, not a table: its count would be a number a
+		// sum or difference could reach by chance.
+		if n >= 2 {
+			if _, ok := out[n]; !ok {
+				out[n] = why
+			}
+		}
+	}
+	for _, s := range texts {
+		for _, block := range strings.Split(s, "\n\n") {
+			var lines []string
+			for _, ln := range strings.Split(block, "\n") {
+				if strings.TrimSpace(ln) != "" {
+					lines = append(lines, ln)
+				}
+			}
+			if len(lines) < 2 {
+				continue
+			}
+			if strings.HasPrefix(strings.TrimSpace(lines[0]), "|") {
+				data := 0
+				for _, ln := range lines {
+					if strings.Trim(strings.TrimSpace(ln), "|-: ") != "" {
+						data++
+					}
+				}
+				add(data-1, fmt.Sprintf("%d table rows", data-1))
+				continue
+			}
+			skip := 0
+			for skip < len(lines) && (strings.HasPrefix(strings.TrimSpace(lines[skip]), "#") || !strings.ContainsAny(lines[skip], "0123456789")) {
+				skip++
+			}
+			n := len(lines) - skip
+			add(n, fmt.Sprintf("%d rows in a table or list", n))
+		}
+	}
+	return out
+}
+
+// deriveCount recomputes a whole-number count: it equals a row count, or a row
+// count plus or minus a small whole number the tool output prints, or the sum or
+// difference of two row counts. It returns the formula, so a chance match is
+// visible in the run record.
+func deriveCount(t token, a *allowedSet) (string, bool) {
+	if !t.Val.IsInteger() || t.Val.Sign() <= 0 || t.Val.Cmp(decimal.NewFromInt(1000)) > 0 {
+		return "", false
+	}
+	x := int(t.Val.IntPart())
+	if why, ok := a.rows[x]; ok {
+		return why, true
+	}
+	var rs []int
+	for r := range a.rows {
+		rs = append(rs, r)
+	}
+	sort.Ints(rs)
+	var ps []int // printed whole numbers a count may combine with
+	for _, v := range a.nums {
+		if v.IsInteger() && v.Sign() > 0 && v.Cmp(decimal.NewFromInt(maxCountOperand)) <= 0 {
+			ps = append(ps, int(v.IntPart()))
+		}
+	}
+	sort.Ints(ps)
+	for _, r := range rs {
+		for _, p := range append(ps, rs...) {
+			switch {
+			case r+p == x:
+				return fmt.Sprintf("%s + %d", a.rows[r], p), true
+			case r-p == x:
+				return fmt.Sprintf("%s - %d", a.rows[r], p), true
+			case p-r == x && p > r:
+				return fmt.Sprintf("%d - %s", p, a.rows[r]), true
 			}
 		}
 	}
