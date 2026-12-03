@@ -10,6 +10,9 @@ import (
 )
 
 func TestParseSuite(t *testing.T) {
+	if _, err := ParseSuite("f", []byte(`{"cases":[{"id":"a","snapshot":"s","task":"t","stored_quotes":["`+strings.Repeat("a", 64)+`"]}]}`)); err != nil {
+		t.Errorf("a case naming stored quotes: %v", err)
+	}
 	good := `{"cases":[{"id":"c1","snapshot":"2026-02-06","task":"t","graders":["defects"]},{"id":"c2","snapshot":"s","task":"t","replay":"unsupported"}]}`
 	s, err := ParseSuite("f", []byte(good))
 	if err != nil {
@@ -24,6 +27,8 @@ func TestParseSuite(t *testing.T) {
 		`{"cases":[{"id":"a","snapshot":"s","task":""}]}`, `{"cases":[{"id":"a","task":"t"}]}`,
 		`{"cases":[{"id":"a","snapshot":"s","task":"t","graders":["vibes"]}]}`,
 		`{"cases":[{"id":"a","snapshot":"s","task":"t","replay":"later"}]}`,
+		`{"cases":[{"id":"a","snapshot":"s","task":"t","stored_quotes":["ABC"]}]}`,
+		`{"cases":[{"id":"a","snapshot":"s","task":"t","replay":"unsupported","stored_quotes":["` + strings.Repeat("a", 64) + `"]}]}`,
 		`{"cases":[{"id":"a","snapshot":"s","task":"t","figure":"1.00"}]}`,
 		`{"cases":[{"id":"a","snapshot":"s","task":"t"},{"id":"a","snapshot":"s","task":"t"}]}`,
 	} {

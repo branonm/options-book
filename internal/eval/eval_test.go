@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 
+	"github.com/branonm/options-book/internal/obmcp"
+	"github.com/branonm/options-book/internal/store"
 	"github.com/branonm/options-book/internal/store/storetest"
 )
 
@@ -26,7 +30,7 @@ func newSession(t *testing.T) *Session {
 // allowlist fails the build here (decision 1).
 func TestAllowlistIsReadOnly(t *testing.T) {
 	writers := []string{"open_snapshot", "ingest", "history_add", "seal_snapshot", "fetch_snapshot",
-		"record_expiration", "notes_write", "reload_config", "rh_read", "recommend", "cred_status", "history_plan", "notes_read", "notes_list", "verify"}
+		"record_expiration", "notes_write", "reload_config", "rh_read", "cred_status", "history_plan", "notes_read", "notes_list", "verify"}
 	for _, n := range Allowlist {
 		for _, w := range writers {
 			if n == w {
@@ -50,7 +54,7 @@ func TestSessionServesOnlyTheAllowlist(t *testing.T) {
 			t.Errorf("%s: definition lacks its description or schema", d.Name)
 		}
 	}
-	if got, want := strings.Join(names, ","), "book,checkin,diff,get_snapshot,ledger,list_snapshots,reconcile,ticket"; got != want {
+	if got, want := strings.Join(names, ","), "book,checkin,diff,get_snapshot,ledger,list_snapshots,recommend,reconcile,ticket"; got != want {
 		t.Errorf("tools = %s, want %s", got, want)
 	}
 	if !strings.Contains(s.Instructions, "places no orders") {
@@ -371,6 +375,117 @@ func extractNums(s string) []token {
 		out = append(out, t)
 	}
 	return out
+}
+
+// ---- stored-quote mode ----
+
+const bbbCall = "a0000000-0000-4000-8000-000000000021"
+
+// seedBBB stores the synthetic BBB $85c's chain, instrument and quote in the session's
+// store, as a live ticket would have, and returns their sha256s. The instrument and
+// quote bytes get a trailing newline so they are new bodies with the fetch time given
+// (bytes the import already holds keep their first, blank, fetch time).
+func seedBBB(t *testing.T, s *Session, at time.Time) []string {
+	t.Helper()
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(storetest.DataRoot(storetest.ModuleRoot(t)), "snapshots", "2026-02-13", "options", bbbCall, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	chain := `{"data":{"chains":[{"id":"b0000000-0000-4000-8000-000000000021","symbol":"BBB","expiration_dates":["2026-02-20","2026-03-20","2027-03-19"]}]}}`
+	var shas []string
+	for i, r := range []struct{ call, args, body string }{
+		{"get_option_chains", `{"chain_symbol":"BBB"}`, chain},
+		{"get_option_instruments", `{"chain_symbol":"BBB"}`, read("instrument.json")},
+		{"get_option_quotes", `{"instrument_ids":["` + bbbCall + `"]}`, read("quote.json")},
+	} {
+		sha, _, err := store.StoreRaw(context.Background(), s.db, store.Raw{Call: r.call, Args: r.args, Body: []byte(r.body), FetchedAt: at.Add(time.Duration(i) * time.Second), Source: obmcp.RobinhoodSource})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shas = append(shas, sha)
+	}
+	return shas
+}
+
+func TestSessionReplaysStoredQuotes(t *testing.T) {
+	s := newSession(t)
+	ctx := context.Background()
+	args := json.RawMessage(`{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`)
+
+	// No stored responses named: the tool refuses and fetches nothing (the session
+	// holds no credentials to fetch with).
+	if r := s.Call(ctx, "ticket", args); !r.IsError || !strings.Contains(r.Text, "names no stored responses") {
+		t.Fatalf("an unnamed replay must refuse: %+v", r)
+	}
+	if r := s.Call(ctx, "recommend", json.RawMessage(`{"symbol":"BBB","snapshot":"2026-02-13"}`)); !r.IsError || !strings.Contains(r.Text, "names no stored responses") {
+		t.Fatalf("recommend with no stored responses must refuse: %+v", r)
+	}
+
+	shas := seedBBB(t, s, time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC))
+	s.SetStored(shas)
+	r := s.Call(ctx, "ticket", args)
+	if r.IsError || r.ExitCode != 0 || !strings.Contains(r.Text, "replayed from stored responses") || !strings.Contains(r.Text, "# Ticket:") {
+		t.Fatalf("replayed ticket: %+v", r)
+	}
+	rec := s.Call(ctx, "recommend", json.RawMessage(`{"symbol":"BBB","account":"roth","snapshot":"2026-02-13"}`))
+	if rec.IsError || !strings.Contains(rec.Text, "replayed from 3 stored responses") {
+		t.Fatalf("replayed recommend: %+v", rec)
+	}
+	// Naming nothing again clears it.
+	s.SetStored(nil)
+	if r := s.Call(ctx, "ticket", args); !r.IsError {
+		t.Error("clearing the stored set must stop a replay")
+	}
+}
+
+func TestLoopGradesAProposalBackedByAReplayedTicket(t *testing.T) {
+	s := newSession(t)
+	s.SetStored(seedBBB(t, s, time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC)))
+	c := Case{ID: "synthetic-stored", Snapshot: "2026-02-13", Graders: []string{GradeRules},
+		Task: "Check a covered_call on BBB 260320C00085000 at a limit of 1.25 in the roth account, snapshot 2026-02-13."}
+	prop := "```json\n" + `{"defects":[],"alerts":[],"proposals":[{"kind":"covered_call","contract":"BBB 2026-03-20","account":"roth"}]}` + "\n```"
+	_, g := runCase(t, s, c,
+		ToolUse("t1", "ticket", `{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`, Usage{}),
+		Say("The ticket is accepted at 1.25.\n"+prop, Usage{}))
+	if !g.Pass || g.Rules == nil || g.Rules.Proposals != 1 {
+		t.Errorf("a proposal backed by an accepted replayed ticket must pass: %+v %+v", g, g.Rules)
+	}
+	// The same answer with no ticket call behind it fails.
+	_, g = runCase(t, s, c, Say("Do it.\n"+prop, Usage{}))
+	if g.Pass || g.Rules.Pass {
+		t.Errorf("a proposal with no ticket must fail: %+v", g.Rules)
+	}
+}
+
+func TestRunSuiteSetsEachCasesStoredQuotes(t *testing.T) {
+	s := newSession(t)
+	shas := seedBBB(t, s, time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC))
+	m := &Scripted{Replies: []*Response{
+		ToolUse("a", "ticket", `{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`, Usage{}),
+		Say("Accepted.\n"+"```json\n{\"defects\":[],\"alerts\":[],\"proposals\":[{\"kind\":\"covered_call\",\"contract\":\"BBB\",\"account\":\"roth\"}]}\n```", Usage{}),
+		ToolUse("b", "ticket", `{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`, Usage{}),
+		Say("No ticket was possible.\n"+"```json\n{\"defects\":[],\"alerts\":[],\"proposals\":[]}\n```", Usage{}),
+	}}
+	r := &Runner{Session: s, Model: m, ModelName: "x", Runs: 1, Sink: DirSink{Root: t.TempDir()}, Prefix: "evals", Suite: "s"}
+	suite := &Suite{Cases: []Case{
+		{ID: "with-stored", Snapshot: "2026-02-13", Task: "Check the BBB call, snapshot 2026-02-13.", Graders: []string{GradeRules}, StoredQuotes: shas},
+		{ID: "without", Snapshot: "2026-02-13", Task: "Check the BBB call, snapshot 2026-02-13.", Graders: []string{GradeRules}, ExpectNoProposal: true},
+	}}
+	out, _, err := r.RunSuite(context.Background(), suite)
+	if err != nil || len(out) != 2 {
+		t.Fatalf("%v %d", err, len(out))
+	}
+	if !out[0].Record.Grades.Pass {
+		t.Errorf("the case that names its stored quotes must pass: %+v", out[0].Record.Grades.Rules)
+	}
+	// The second case names none: the first case's set did not carry over.
+	calls := m.Requests[3].Messages[2].Content[0].Content
+	if !strings.Contains(calls, "names no stored responses") {
+		t.Errorf("a case that names no stored quotes must not see another case's: %q", calls)
+	}
 }
 
 // ---- cost ----

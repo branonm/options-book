@@ -115,11 +115,20 @@ func (s *tools) recommend(ctx context.Context, _ *mcp.CallToolRequest, in Recomm
 	if err != nil {
 		return nil, Result{}, fmt.Errorf("quote window timezone: %w", err)
 	}
-	rc, _, err := s.robinhood(ctx)
-	if err != nil {
-		return nil, Result{}, err
+	replay := s.d.Replay != nil
+	var (
+		opts []*snapshot.Option
+		got  []fetched
+	)
+	if replay {
+		opts, got, err = s.fetchCallsStored(ctx, sym, ny, minD, maxD, lo, hi)
+	} else {
+		var rc *rhmcp.Client
+		if rc, _, err = s.robinhood(ctx); err != nil {
+			return nil, Result{}, err
+		}
+		opts, got, err = s.fetchCalls(ctx, rc, sym, s.d.Now().In(ny), minD, maxD, lo, hi)
 	}
-	opts, got, err := s.fetchCalls(ctx, rc, sym, s.d.Now().In(ny), minD, maxD, lo, hi)
 	if err != nil {
 		return nil, Result{}, err
 	}
@@ -133,8 +142,12 @@ func (s *tools) recommend(ctx context.Context, _ *mcp.CallToolRequest, in Recomm
 		shas = append(shas, f.sha)
 	}
 	if !in.JSON {
-		fmt.Fprintf(&b, "%s calls %d–%d DTE, strikes $%s–$%s: %d contracts quoted by Robinhood at %s (fetched by this server; %d responses stored verbatim).\n",
-			sym, minD, maxD, lo.StringFixed(2), hi.StringFixed(2), len(opts), lt.Format("Mon 2006-01-02 15:04:05 MST"), len(got))
+		how := fmt.Sprintf("fetched by this server; %d responses stored verbatim", len(got))
+		if replay {
+			how = fmt.Sprintf("replayed from %d stored responses; nothing was fetched", len(got))
+		}
+		fmt.Fprintf(&b, "%s calls %d–%d DTE, strikes $%s–$%s: %d contracts quoted by Robinhood at %s (%s).\n",
+			sym, minD, maxD, lo.StringFixed(2), hi.StringFixed(2), len(opts), lt.Format("Mon 2006-01-02 15:04:05 MST"), how)
 		if sealedAt != "" {
 			fmt.Fprintf(&b, "Positions and blocks: snapshot %s, the latest sealed (%s).\n", snapID, sealedAt)
 		} else {

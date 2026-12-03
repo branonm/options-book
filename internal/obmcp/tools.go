@@ -90,6 +90,10 @@ type Deps struct {
 	// Notes is the owner's working notes. With it nil, the notes tools aren't offered.
 	Notes notes.Store
 
+	// Replay, when set, puts the server in stored-quote mode (replay.go): ticket by contract
+	// and recommend read the stored responses it names and never fetch. It excludes Vault.
+	Replay *Replay
+
 	cfgMu    sync.RWMutex
 	cfg      *Config // set by a reload; nil until then
 	reloadMu sync.Mutex
@@ -167,8 +171,13 @@ func Register(server *mcp.Server, d *Deps) {
 		Description: "Re-check the whole store: every body's sha256, both order-log hash chains, every position and seal, and that export → import → export is byte-identical. Same output as `ob db verify`."},
 		expose(s.verify))
 	registerWrites(server, s)
+	if d.Replay != nil && d.Vault != nil {
+		panic("obmcp: Deps.Replay and Deps.Vault are exclusive: a replaying server holds no credentials")
+	}
 	if d.Vault != nil {
 		registerFetch(server, s)
+	} else if d.Replay != nil {
+		registerRecommend(server, s)
 	}
 	if d.Notes != nil {
 		registerNotes(server, s)
@@ -350,6 +359,9 @@ type TicketIn struct {
 
 func (s *tools) ticket(ctx context.Context, _ *mcp.CallToolRequest, in TicketIn) (*mcp.CallToolResult, Result, error) {
 	if in.Kind == KindCreditSpread {
+		if s.d.Replay != nil {
+			return nil, Result{}, fmt.Errorf("a credit_spread ticket reads daily closes it fetches, which a replay does not do")
+		}
 		return s.ticketSpread(ctx, in)
 	}
 	if in.Contract != "" {

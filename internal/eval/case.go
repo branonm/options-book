@@ -45,6 +45,13 @@ type Case struct {
 	// ExpectNoProposal is for a case where the right answer is no trade: the
 	// answer must propose none.
 	ExpectNoProposal bool `json:"expect_no_proposal,omitempty"`
+
+	// StoredQuotes are the sha256s of the stored Robinhood responses (a chain, instrument
+	// pages, quote bodies) that `ticket` by contract and `recommend` may read in this
+	// case. The harness fetches nothing: a ticket or recommendation reads only these,
+	// judged by each quote's own fetch time (stored-quote mode, decision 2). A run
+	// record's `inputs` name them. They are bodies the case's data already holds.
+	StoredQuotes []string `json:"stored_quotes,omitempty"`
 }
 
 // Grader names.
@@ -53,6 +60,8 @@ const (
 	GradeDefects = "defects"
 	GradeRules   = "rules"
 )
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 var caseID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
@@ -70,6 +79,14 @@ func (c *Case) validate() error {
 	case "", "unsupported":
 	default:
 		return fmt.Errorf("case %s: replay %q (want \"\" or \"unsupported\")", c.ID, c.Replay)
+	}
+	if c.Replay == "unsupported" && len(c.StoredQuotes) > 0 {
+		return fmt.Errorf("case %s: replay unsupported, yet stored_quotes are named", c.ID)
+	}
+	for _, q := range c.StoredQuotes {
+		if !sha256Hex.MatchString(q) {
+			return fmt.Errorf("case %s: stored_quotes entry %q is not a sha256 (64 lower-case hex digits)", c.ID, q)
+		}
 	}
 	for _, g := range c.Graders {
 		switch g {
