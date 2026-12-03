@@ -111,6 +111,7 @@ cmd/ob, cmd/agent-tools                 wiring, flags, output, exit codes
 | `internal/reconcile` | Ledger realized vs Robinhood's own realized option P&L |
 | `internal/risk` | Rule 6 per-position and aggregate caps for the agent's proposals. Contacts no broker |
 | `internal/alpaca` | Alpaca paper client and its MCP tools |
+| `internal/eval` | The item 7d harness. `Session` runs the server's own tools in process over an in-memory store (`Allowlist`, read-only, `TestAllowlistIsReadOnly`); `Agent` is the tool loop over a `Client` (the Messages API with the system prompt and tools cached, or `Scripted` in tests); graders are code (`ScoreFigures`, `ScoreDefects`, `ScoreRules`); a `RunRecord` is stored content-addressed in a `Sink` (a directory, or a bucket prefix that never replaces an object); `Guard` refuses a call that could pass the dollar ceiling, from a price file with no built-in price. Imports `obmcp`, `store` and `config`; nothing imports it but `cmd/ob` |
 
 ## Vocabulary
 
