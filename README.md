@@ -120,7 +120,9 @@ against `checkin`, and rule compliance against `ticket`. Each run is stored as a
 naming the model, the prompt, the tool definitions and the commit. `--dry-run` sends nothing; a real run needs
 `--prices` and `--ceiling` (no price or limit is built in) and refuses a call that could pass the ceiling. CI
 uses a scripted model over `testdata/synthetic` and `testdata/evals`, so it never calls the API. Real cases and
-results stay private. See `ARCHITECTURE.md` and item 7 of the plan.
+results stay private. A case that needs `ticket` by contract or `recommend` names the stored Robinhood
+responses it may read (`stored_quotes`, sha256s from a run's `inputs`): the harness then runs those
+tools in stored-quote mode, judged by each quote's own fetch time, and fetches nothing. See `ARCHITECTURE.md` and item 7 of the plan.
 
 ## Accounts, books and rules
 

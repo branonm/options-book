@@ -184,7 +184,13 @@ func (s *tools) ticketByContract(ctx context.Context, in TicketIn) (*bytes.Buffe
 		got []fetched
 	)
 	brokerName := "Robinhood"
-	if bc.Cfg.Source() == alpacaBroker {
+	replay := s.d.Replay != nil
+	if replay && bc.Cfg.Source() == alpacaBroker {
+		return nil, 0, "", nil, fmt.Errorf("replay reads stored Robinhood responses; book %s is an Alpaca book", bc.Name)
+	}
+	if replay {
+		opt, got, err = s.resolveContractStored(ctx, c)
+	} else if bc.Cfg.Source() == alpacaBroker {
 		brokerName = "Alpaca"
 		opt, got, err = s.resolveContractAlpaca(ctx, c)
 	} else {
@@ -196,6 +202,10 @@ func (s *tools) ticketByContract(ctx context.Context, in TicketIn) (*bytes.Buffe
 	}
 	if err != nil {
 		return nil, 0, snapID, nil, err
+	}
+	how := "fetched by this server"
+	if replay {
+		how = "replayed from stored responses; nothing was fetched"
 	}
 	quoteAt := got[len(got)-1].at
 	src, err := s.source(ctx)
@@ -217,7 +227,7 @@ func (s *tools) ticketByContract(ctx context.Context, in TicketIn) (*bytes.Buffe
 		shas = append(shas, f.sha)
 	}
 	if !in.JSON {
-		fmt.Fprintf(&b, "Contract %s: instrument %s, quoted by %s at %s (fetched by this server).\n", c, opt.Instrument.ID, brokerName, lt.Format("Mon 2006-01-02 15:04:05 MST"))
+		fmt.Fprintf(&b, "Contract %s: instrument %s, quoted by %s at %s (%s).\n", c, opt.Instrument.ID, brokerName, lt.Format("Mon 2006-01-02 15:04:05 MST"), how)
 		for _, f := range got {
 			fmt.Fprintf(&b, "  stored %s verbatim, sha256 %s…\n", f.tool, f.sha[:12])
 		}

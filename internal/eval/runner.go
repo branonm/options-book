@@ -68,6 +68,7 @@ func (r *Runner) RunSuite(ctx context.Context, s *Suite) ([]Outcome, []string, e
 				return out, skipped, fmt.Errorf("case %s: the check-in on %s refuses, so the defects grader has no ground truth: %s", c.ID, c.Snapshot, truth.ToolError)
 			}
 		}
+		r.Session.SetStored(c.StoredQuotes)
 		for i := 1; i <= r.Runs; i++ {
 			a := &Agent{Model: r.Model, Name: r.ModelName, System: r.System(), Tools: r.Session, Limits: r.Limits, Guard: r.Guard}
 			tr, err := a.Run(ctx, c)

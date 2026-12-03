@@ -27,9 +27,12 @@ import (
 // a Session's store is an in-memory copy that is thrown away, so nothing a run
 // does reaches the live store. A tool that opens, ingests into, seals or
 // fetches a snapshot, records an expiration or writes a note is not here, and
-// TestAllowlistIsReadOnly fails the build if one is added.
+// TestAllowlistIsReadOnly fails the build if one is added. `recommend` and
+// `ticket` by contract are here only in stored-quote mode: the Session holds no
+// credentials and reads only the stored responses a case names (SetStored), so
+// neither can fetch.
 var Allowlist = []string{
-	"book", "checkin", "diff", "get_snapshot", "ledger", "list_snapshots", "reconcile", "ticket",
+	"book", "checkin", "diff", "get_snapshot", "ledger", "list_snapshots", "recommend", "reconcile", "ticket",
 }
 
 // Tool is one tool as the server defines it: its name, description and input
@@ -59,6 +62,8 @@ type Tools interface {
 // store, narrowed to Allowlist.
 type Session struct {
 	cs           *mcp.ClientSession
+	db           *store.Mem
+	replay       *obmcp.Replay
 	defs         []Tool
 	Instructions string
 	Commit       string
@@ -132,6 +137,7 @@ func NewSession(ctx context.Context, ds DataSource) (*Session, error) {
 	if (ds.Repo == nil) == (ds.Export == nil) {
 		return nil, fmt.Errorf("a session needs exactly one of a repo tree and an export tree")
 	}
+	replay := obmcp.NewReplay()
 	db := store.NewMem()
 	if ds.Repo != nil {
 		if _, err := store.ImportRepo(ctx, db, ds.Repo); err != nil {
@@ -162,6 +168,7 @@ func NewSession(ctx context.Context, ds DataSource) (*Session, error) {
 	obmcp.Register(server, &obmcp.Deps{
 		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accts, AccountsSHA: asha,
 		DB: db, Spec: "memory-eval", Commit: commit, CacheTTL: 24 * time.Hour,
+		Replay: replay,
 	})
 	ct, st := mcp.NewInMemoryTransports()
 	if _, err := server.Connect(ctx, st, nil); err != nil {
@@ -171,7 +178,7 @@ func NewSession(ctx context.Context, ds DataSource) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{cs: cs, Commit: commit}
+	s := &Session{cs: cs, db: db, replay: replay, Commit: commit}
 	if init := cs.InitializeResult(); init != nil {
 		s.Instructions = init.Instructions
 	}
@@ -212,6 +219,11 @@ func (s *Session) loadDefs(ctx context.Context) error {
 	sort.Slice(s.defs, func(i, j int) bool { return s.defs[i].Name < s.defs[j].Name })
 	return nil
 }
+
+// SetStored names the stored responses that `ticket` by contract and `recommend` may
+// read (a case's StoredQuotes); an empty list names none, and a replay then refuses.
+// Nothing is ever fetched.
+func (s *Session) SetStored(shas []string) { s.replay.Set(shas) }
 
 // Close ends the in-process connection.
 func (s *Session) Close() error { return s.cs.Close() }
