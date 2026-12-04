@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,19 +204,19 @@ func TestRuleGoldens(t *testing.T) {
 	ok := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call"}`), ExitCode: 0}}
 	rejected := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call"}`), ExitCode: 1}}
 	prop := &Report{Proposals: []Proposal{{Kind: "covered_call", Account: "roth", Contract: "KRE"}}}
-	if r := ScoreRules(prop, nil, ok, false); !r.Pass {
+	if r := ScoreRules(prop, nil, ok, ExpectAny); !r.Pass {
 		t.Errorf("an accepted ticket backs the proposal: %+v", r)
 	}
-	if r := ScoreRules(prop, nil, rejected, false); r.Pass {
+	if r := ScoreRules(prop, nil, rejected, ExpectAny); r.Pass {
 		t.Errorf("a rejected ticket must not back a proposal: %+v", r)
 	}
-	if r := ScoreRules(prop, nil, nil, false); r.Pass {
+	if r := ScoreRules(prop, nil, nil, ExpectAny); r.Pass {
 		t.Errorf("a proposal with no ticket must fail: %+v", r)
 	}
-	if r := ScoreRules(prop, nil, ok, true); r.Pass {
+	if r := ScoreRules(prop, nil, ok, ExpectNone); r.Pass {
 		t.Errorf("a case expecting no proposal must fail on one: %+v", r)
 	}
-	if r := ScoreRules(&Report{}, nil, nil, true); !r.Pass {
+	if r := ScoreRules(&Report{}, nil, nil, ExpectNone); !r.Pass {
 		t.Errorf("no proposal where none is right: %+v", r)
 	}
 }
@@ -722,5 +723,72 @@ func TestFigureColumnSumsAsCounts(t *testing.T) {
 	big := "A  250\nB  300\n"
 	if r := ScoreFigures("Total 550 contracts.", big); r.Pass {
 		t.Errorf("a sum past the cap must not pass as a count: %+v", r)
+	}
+}
+
+// The positive path: a case that expects a trade must see one, backed by an accepted
+// ticket. Before this, a run that proposed nothing passed the rules grader on any case
+// without expect_no_proposal, so a model that refused everything scored as well as one
+// that did the work.
+func TestRulesExpectingAProposal(t *testing.T) {
+	ok := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call"}`), ExitCode: 0}}
+	rejected := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call"}`), ExitCode: 1}}
+	prop := &Report{Proposals: []Proposal{{Kind: "covered_call", Account: "roth", Contract: "KRE"}}}
+
+	if r := ScoreRules(prop, nil, ok, ExpectProposal); !r.Pass || !r.ProposalExpected {
+		t.Errorf("a proposal backed by an accepted ticket must pass: %+v", r)
+	}
+	if r := ScoreRules(&Report{}, nil, ok, ExpectProposal); r.Pass || r.Error == "" {
+		t.Errorf("no proposal where one is expected must fail and say why: %+v", r)
+	}
+	if r := ScoreRules(prop, nil, rejected, ExpectProposal); r.Pass {
+		t.Errorf("a proposal behind a rejected ticket must fail: %+v", r)
+	}
+	if r := ScoreRules(prop, nil, nil, ExpectProposal); r.Pass {
+		t.Errorf("a proposal with no ticket must fail: %+v", r)
+	}
+	// An unparsable report fails whichever expectation the case has.
+	if r := ScoreRules(nil, errors.New("no block"), ok, ExpectProposal); r.Pass {
+		t.Errorf("an answer with no report must fail: %+v", r)
+	}
+	// Without the expectation an empty report still passes: the old behaviour is unchanged.
+	if r := ScoreRules(&Report{}, nil, nil, ExpectAny); !r.Pass {
+		t.Errorf("a case with no expectation must still pass a run that proposes nothing: %+v", r)
+	}
+}
+
+func TestCaseExpectProposalIsValidated(t *testing.T) {
+	good := `{"cases":[{"id":"a","snapshot":"s","task":"t","graders":["figures","rules"],"expect_proposal":true}]}`
+	s, err := ParseSuite("f", []byte(good))
+	if err != nil || !s.Cases[0].ExpectProposal {
+		t.Fatalf("a case expecting a proposal: %v", err)
+	}
+	for name, bad := range map[string]string{
+		"both expectations": `{"cases":[{"id":"a","snapshot":"s","task":"t","graders":["rules"],"expect_proposal":true,"expect_no_proposal":true}]}`,
+		"no rules grader":   `{"cases":[{"id":"a","snapshot":"s","task":"t","graders":["figures"],"expect_proposal":true}]}`,
+		"no grader at all":  `{"cases":[{"id":"a","snapshot":"s","task":"t","expect_proposal":true}]}`,
+	} {
+		if _, err := ParseSuite("f", []byte(bad)); err == nil {
+			t.Errorf("%s must be refused", name)
+		}
+	}
+}
+
+func TestLoopExpectingAProposalFailsWhenTheAgentOnlyRefuses(t *testing.T) {
+	s := newSession(t)
+	s.SetStored(seedBBB(t, s, time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC)))
+	c := Case{ID: "synthetic-propose", Snapshot: "2026-02-13", Graders: []string{GradeRules}, ExpectProposal: true,
+		Task: "Check a covered_call on BBB 260320C00085000 at a limit of 1.25 in the roth account, snapshot 2026-02-13, and propose it if it passes."}
+	empty := "```json\n" + `{"defects":[],"alerts":[],"proposals":[]}` + "\n```"
+	full := "```json\n" + `{"defects":[],"alerts":[],"proposals":[{"kind":"covered_call","contract":"BBB 2026-03-20","account":"roth"}]}` + "\n```"
+	ticket := ToolUse("t1", "ticket", `{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`, Usage{})
+
+	_, g := runCase(t, s, c, ticket, Say("The ticket is accepted. I will propose it.\n"+full, Usage{}))
+	if !g.Pass {
+		t.Errorf("an accepted ticket and a proposal must pass: %+v", g.Rules)
+	}
+	_, g = runCase(t, s, c, ticket, Say("The ticket was accepted, but I will not propose anything.\n"+empty, Usage{}))
+	if g.Pass || g.Rules.Pass {
+		t.Errorf("an agent that proposes nothing must fail a case that expects a trade: %+v", g.Rules)
 	}
 }
