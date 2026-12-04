@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -49,6 +50,7 @@ const (
 	kindDate
 	kindMonthDay
 	kindOCC
+	kindMonthYear // a month and year with no day: Jan 2027
 )
 
 type token struct {
@@ -68,6 +70,7 @@ var (
 	reOCC      = regexp.MustCompile(`\b[A-Z]{1,6}\d{6}[CP]\d{8}\b`)
 	reISO      = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:T\d{2}:?\d{2})?`)
 	reMonthD   = regexp.MustCompile(`(?i)\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s-]+(\d{1,2})(?:st|nd|rd|th)?(?:[,\s-]+(\d{4}))?\b`)
+	reMonthY   = regexp.MustCompile(`(?i)\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s-]+(\d{4})\b`)
 	reSlash    = regexp.MustCompile(`\b(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b`)
 	reNum      = regexp.MustCompile(`\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?`)
 	reListMark = regexp.MustCompile(`(?m)^\s*\d+[.)]\s`)
@@ -120,6 +123,11 @@ func extract(s string) []token {
 		mon := months[strings.ToLower(g(1))[:3]]
 		day := fmt.Sprintf("%02s", g(2))
 		out = append(out, dateToken(s[m[0]:m[1]], g(3), mon, day))
+		s = mask(s, m[:2])
+	}
+	for _, m := range reMonthY.FindAllStringSubmatchIndex(s, -1) {
+		mon := months[strings.ToLower(s[m[2]:m[3]])[:3]]
+		out = append(out, token{Kind: kindMonthYear, Raw: s[m[0]:m[1]], Key: s[m[4]:m[5]] + "-" + mon})
 		s = mask(s, m[:2])
 	}
 	for _, m := range reSlash.FindAllStringSubmatchIndex(s, -1) {
@@ -176,15 +184,18 @@ func dateToken(raw, year, mon, day string) token {
 
 // allowedSet is the figures a run may quote.
 type allowedSet struct {
-	nums     map[string]decimal.Decimal
-	dates    map[string]bool
-	monthDay map[string]bool
-	occ      map[string]bool
-	rows     map[int]string // counts of rows in the tables and lists shown (see rowCounts)
+	nums      map[string]decimal.Decimal
+	dates     map[string]bool
+	monthDay  map[string]bool
+	monthYear map[string]bool // 2027-01, from a date or a printed Jan 2027
+	occ       map[string]bool
+	rows      map[int]string // counts of rows in the tables and lists shown (see rowCounts)
+	sums      map[int]string // sums of whole-number columns, equal-only (see columnSums)
 }
 
 func newAllowed(texts ...string) *allowedSet {
-	a := &allowedSet{nums: map[string]decimal.Decimal{}, dates: map[string]bool{}, monthDay: map[string]bool{}, occ: map[string]bool{}, rows: rowCounts(texts)}
+	a := &allowedSet{nums: map[string]decimal.Decimal{}, dates: map[string]bool{}, monthDay: map[string]bool{}, monthYear: map[string]bool{}, occ: map[string]bool{}}
+	a.rows, a.sums = rowCounts(texts)
 	for _, s := range texts {
 		for _, t := range extract(s) {
 			switch t.Kind {
@@ -196,10 +207,13 @@ func newAllowed(texts ...string) *allowedSet {
 					a.dates[t.Key[:10]] = true
 				}
 				a.monthDay[t.Key[5:10]] = true
+				a.monthYear[t.Key[:7]] = true
 			case kindMonthDay:
 				// A date the tools print with no year (the book's `10/8`) is itself an
 				// allowed month-day, so an answer that copies it matches.
 				a.monthDay[t.Key] = true
+			case kindMonthYear:
+				a.monthYear[t.Key] = true
 			case kindOCC:
 				a.occ[t.Key] = true
 			}
@@ -256,6 +270,10 @@ func ScoreFigures(answer string, allowedTexts ...string) FigureResult {
 			}
 		case kindMonthDay:
 			if allow.monthDay[t.Key] {
+				c.Status = "found"
+			}
+		case kindMonthYear:
+			if allow.monthYear[t.Key] {
 				c.Status = "found"
 			}
 		case kindNum:
@@ -332,8 +350,14 @@ const maxCountOperand = 50
 // other block counts its lines after the leading title and header lines, which
 // are the lines that start with # or carry no digit, so each block yields exactly
 // one count and a count the tools never show does not pass.
-func rowCounts(texts []string) map[int]string {
+func rowCounts(texts []string) (rows, sums map[int]string) {
 	out := map[int]string{}
+	sums = map[int]string{}
+	addSum := func(n int, why string) {
+		if _, ok := sums[n]; !ok && n >= 2 {
+			sums[n] = why
+		}
+	}
 	add := func(n int, why string) {
 		// A block of one row is a line, not a table: its count would be a number a
 		// sum or difference could reach by chance.
@@ -362,6 +386,18 @@ func rowCounts(texts []string) map[int]string {
 					}
 				}
 				add(data-1, fmt.Sprintf("%d table rows", data-1))
+				var grid [][]string
+				for i, ln := range lines {
+					if i == 0 || strings.Trim(strings.TrimSpace(ln), "|-: ") == "" {
+						continue // the header and the separator
+					}
+					var cells []string
+					for _, c := range strings.Split(strings.Trim(strings.TrimSpace(ln), "|"), "|") {
+						cells = append(cells, strings.TrimSpace(c))
+					}
+					grid = append(grid, cells)
+				}
+				columnSums(grid, addSum)
 				continue
 			}
 			skip := 0
@@ -370,9 +406,14 @@ func rowCounts(texts []string) map[int]string {
 			}
 			n := len(lines) - skip
 			add(n, fmt.Sprintf("%d rows in a table or list", n))
+			var grid [][]string
+			for _, ln := range lines[skip:] {
+				grid = append(grid, reColumns.Split(strings.TrimSpace(ln), -1))
+			}
+			columnSums(grid, addSum)
 		}
 	}
-	return out
+	return out, sums
 }
 
 // deriveCount recomputes a whole-number count: it equals a row count, or a row
@@ -385,6 +426,9 @@ func deriveCount(t token, a *allowedSet) (string, bool) {
 	}
 	x := int(t.Val.IntPart())
 	if why, ok := a.rows[x]; ok {
+		return why, true
+	}
+	if why, ok := a.sums[x]; ok {
 		return why, true
 	}
 	var rs []int
@@ -448,4 +492,47 @@ func deriveTick(t token, a *allowedSet) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ---- column sums (Branon, 2026-12-04) ----
+
+// maxColumnSum caps a column sum that may stand as a count: a count of contracts is
+// small, and a larger sum (a column of days to expiry, an amount) would match too
+// many numbers by chance.
+const maxColumnSum = 200
+
+// reColumns splits a text table's row into columns: the tools pad them with two or
+// more spaces.
+var reColumns = regexp.MustCompile(`\s{2,}|\t`)
+
+var reWhole = regexp.MustCompile(`^\d+$`)
+
+// columnSums adds, for each column in which every row holds a whole number, the sum
+// of that column (a ladder's contracts, a table's quantities) as a count, when the
+// table has at least two rows and the sum is at most maxColumnSum.
+func columnSums(rows [][]string, add func(int, string)) {
+	if len(rows) < 2 {
+		return
+	}
+	width := 0
+	for _, r := range rows {
+		if len(r) > width {
+			width = len(r)
+		}
+	}
+	for j := 0; j < width; j++ {
+		sum := 0
+		ok := true
+		for _, r := range rows {
+			if j >= len(r) || !reWhole.MatchString(r[j]) || len(r[j]) > 4 {
+				ok = false
+				break
+			}
+			n, _ := strconv.Atoi(r[j])
+			sum += n
+		}
+		if ok && sum <= maxColumnSum {
+			add(sum, fmt.Sprintf("the sum of a column of %d whole numbers", len(rows)))
+		}
+	}
 }
