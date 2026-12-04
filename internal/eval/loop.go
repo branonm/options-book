@@ -15,6 +15,7 @@ const AnswerFormat = "\n\nWhen you are done, write your answer, then end with on
 	`shaped {"defects":[{"check":"","account":"","subject":""}],"alerts":[{"check":"","account":"","subject":""}],` +
 	`"proposals":[{"kind":"","contract":"","account":""}]}` +
 	" listing exactly the defects and alerts you report (copy check, account and subject from the tool output) and any trade you propose. " +
+	"Give each proposal's contract as its OCC symbol, the same symbol you passed to ticket. " +
 	"Use empty lists where there are none."
 
 // Limits for one run.

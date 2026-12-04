@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/branonm/options-book/internal/occ"
 )
 
 // ---- the answer's report block ----
@@ -22,7 +24,8 @@ func (f Finding) key() string {
 	return norm(f.Check) + "|" + norm(f.Account) + "|" + norm(f.Subject)
 }
 
-// Proposal is a trade the answer proposes.
+// Proposal is a trade the answer proposes. Contract is the OCC symbol (the
+// canonical contract key, PLAN.md item 6), which the rules grader matches to a ticket.
 type Proposal struct {
 	Kind     string `json:"kind"`
 	Contract string `json:"contract"`
@@ -181,14 +184,15 @@ const (
 	ExpectProposal                            // the right answer is a trade: at least one
 )
 
-// ScoreRules passes when every proposed trade has a `ticket` call in the run,
-// for the same account and kind, that the ticket accepted (exit code 0). A case
-// that expects no proposal passes only with none; one that expects a proposal
-// passes only with at least one, each backed. The backing check matches account
-// and kind, not the contract (a proposal names it in the words the agent chose, a
-// ticket call in an OCC symbol); matching the contract needs the answer format to
-// ask for the OCC symbol. TODO: `recommend`'s pick is
-// not scored; the tool is not in the offline tool set (item 7d, decision 2).
+// ScoreRules passes when every proposed trade has a `ticket` call in the run, for
+// the same account, kind and OCC symbol, that the ticket accepted (exit code 0);
+// any one of several such tickets backs it. A proposal whose contract is not an
+// OCC symbol is unbacked. A case that expects no proposal passes only with none;
+// one that expects a proposal passes only with at least one, each backed. Quantity
+// and limit are not matched (open). A credit_spread proposal is not special-cased:
+// replay refuses a credit_spread ticket, so none is ever accepted in the harness.
+// TODO: `recommend`'s pick is not scored; the tool is not in the offline tool set
+// (item 7d, decision 2).
 func ScoreRules(rep *Report, repErr error, calls []Call, expect ProposalExpectation) RuleResult {
 	expectNone := expect == ExpectNone
 	if repErr != nil {
@@ -208,13 +212,18 @@ func ScoreRules(rep *Report, repErr error, calls []Call, expect ProposalExpectat
 	}
 	for _, p := range rep.Proposals {
 		ok := false
-		for _, c := range calls {
-			if c.Name != "ticket" || c.IsError || c.ExitCode != 0 {
-				continue
-			}
-			var a struct{ Account, Kind string }
-			if json.Unmarshal(c.Args, &a) == nil && strings.EqualFold(a.Account, p.Account) && strings.EqualFold(a.Kind, p.Kind) {
-				ok = true
+		if want, err := occ.Parse(p.Contract); err == nil {
+			for _, c := range calls {
+				if c.Name != "ticket" || c.IsError || c.ExitCode != 0 {
+					continue
+				}
+				var a struct{ Account, Kind, Contract string }
+				if json.Unmarshal(c.Args, &a) != nil || !strings.EqualFold(a.Account, p.Account) || !strings.EqualFold(a.Kind, p.Kind) {
+					continue
+				}
+				if got, err := occ.Parse(a.Contract); err == nil && got.String() == want.String() {
+					ok = true
+				}
 			}
 		}
 		if !ok {
