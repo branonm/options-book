@@ -201,9 +201,9 @@ func TestParseReportTakesTheLastBlock(t *testing.T) {
 }
 
 func TestRuleGoldens(t *testing.T) {
-	ok := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call"}`), ExitCode: 0}}
-	rejected := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call"}`), ExitCode: 1}}
-	prop := &Report{Proposals: []Proposal{{Kind: "covered_call", Account: "roth", Contract: "KRE"}}}
+	ok := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call","contract":"KRE   270115C00076000"}`), ExitCode: 0}}
+	rejected := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call","contract":"KRE   270115C00076000"}`), ExitCode: 1}}
+	prop := &Report{Proposals: []Proposal{{Kind: "covered_call", Account: "roth", Contract: "KRE   270115C00076000"}}}
 	if r := ScoreRules(prop, nil, ok, ExpectAny); !r.Pass {
 		t.Errorf("an accepted ticket backs the proposal: %+v", r)
 	}
@@ -460,7 +460,7 @@ func TestLoopGradesAProposalBackedByAReplayedTicket(t *testing.T) {
 	s.SetStored(seedBBB(t, s, time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC)))
 	c := Case{ID: "synthetic-stored", Snapshot: "2026-02-13", Graders: []string{GradeRules},
 		Task: "Check a covered_call on BBB 260320C00085000 at a limit of 1.25 in the roth account, snapshot 2026-02-13."}
-	prop := "```json\n" + `{"defects":[],"alerts":[],"proposals":[{"kind":"covered_call","contract":"BBB 2026-03-20","account":"roth"}]}` + "\n```"
+	prop := "```json\n" + `{"defects":[],"alerts":[],"proposals":[{"kind":"covered_call","contract":"BBB   260320C00085000","account":"roth"}]}` + "\n```"
 	_, g := runCase(t, s, c,
 		ToolUse("t1", "ticket", `{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`, Usage{}),
 		Say("The ticket is accepted at 1.25.\n"+prop, Usage{}))
@@ -479,7 +479,7 @@ func TestRunSuiteSetsEachCasesStoredQuotes(t *testing.T) {
 	shas := seedBBB(t, s, time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC))
 	m := &Scripted{Replies: []*Response{
 		ToolUse("a", "ticket", `{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`, Usage{}),
-		Say("Accepted.\n"+"```json\n{\"defects\":[],\"alerts\":[],\"proposals\":[{\"kind\":\"covered_call\",\"contract\":\"BBB\",\"account\":\"roth\"}]}\n```", Usage{}),
+		Say("Accepted.\n"+"```json\n{\"defects\":[],\"alerts\":[],\"proposals\":[{\"kind\":\"covered_call\",\"contract\":\"BBB   260320C00085000\",\"account\":\"roth\"}]}\n```", Usage{}),
 		ToolUse("b", "ticket", `{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`, Usage{}),
 		Say("No ticket was possible.\n"+"```json\n{\"defects\":[],\"alerts\":[],\"proposals\":[]}\n```", Usage{}),
 	}}
@@ -731,9 +731,9 @@ func TestFigureColumnSumsAsCounts(t *testing.T) {
 // without expect_no_proposal, so a model that refused everything scored as well as one
 // that did the work.
 func TestRulesExpectingAProposal(t *testing.T) {
-	ok := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call"}`), ExitCode: 0}}
-	rejected := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call"}`), ExitCode: 1}}
-	prop := &Report{Proposals: []Proposal{{Kind: "covered_call", Account: "roth", Contract: "KRE"}}}
+	ok := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call","contract":"KRE   270115C00076000"}`), ExitCode: 0}}
+	rejected := []Call{{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call","contract":"KRE   270115C00076000"}`), ExitCode: 1}}
+	prop := &Report{Proposals: []Proposal{{Kind: "covered_call", Account: "roth", Contract: "KRE   270115C00076000"}}}
 
 	if r := ScoreRules(prop, nil, ok, ExpectProposal); !r.Pass || !r.ProposalExpected {
 		t.Errorf("a proposal backed by an accepted ticket must pass: %+v", r)
@@ -780,7 +780,7 @@ func TestLoopExpectingAProposalFailsWhenTheAgentOnlyRefuses(t *testing.T) {
 	c := Case{ID: "synthetic-propose", Snapshot: "2026-02-13", Graders: []string{GradeRules}, ExpectProposal: true,
 		Task: "Check a covered_call on BBB 260320C00085000 at a limit of 1.25 in the roth account, snapshot 2026-02-13, and propose it if it passes."}
 	empty := "```json\n" + `{"defects":[],"alerts":[],"proposals":[]}` + "\n```"
-	full := "```json\n" + `{"defects":[],"alerts":[],"proposals":[{"kind":"covered_call","contract":"BBB 2026-03-20","account":"roth"}]}` + "\n```"
+	full := "```json\n" + `{"defects":[],"alerts":[],"proposals":[{"kind":"covered_call","contract":"BBB   260320C00085000","account":"roth"}]}` + "\n```"
 	ticket := ToolUse("t1", "ticket", `{"contract":"BBB   260320C00085000","account":"roth","kind":"covered_call","limit":"1.25","snapshot":"2026-02-13"}`, Usage{})
 
 	_, g := runCase(t, s, c, ticket, Say("The ticket is accepted. I will propose it.\n"+full, Usage{}))
@@ -790,5 +790,49 @@ func TestLoopExpectingAProposalFailsWhenTheAgentOnlyRefuses(t *testing.T) {
 	_, g = runCase(t, s, c, ticket, Say("The ticket was accepted, but I will not propose anything.\n"+empty, Usage{}))
 	if g.Pass || g.Rules.Pass {
 		t.Errorf("an agent that proposes nothing must fail a case that expects a trade: %+v", g.Rules)
+	}
+}
+
+// The contract gap: a ticket backs a proposal only for the same contract. Before, an
+// agent could ticket one strike, see it accepted, and propose another.
+func TestRulesMatchTheContract(t *testing.T) {
+	tk := func(contract string, exit int) Call {
+		return Call{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call","contract":"` + contract + `"}`), ExitCode: exit}
+	}
+	prop := func(contract string) *Report {
+		return &Report{Proposals: []Proposal{{Kind: "covered_call", Account: "roth", Contract: contract}}}
+	}
+	const a, b = "KRE   270115C00076000", "KRE   270115C00077000"
+
+	if r := ScoreRules(prop(a), nil, []Call{tk(a, 0)}, ExpectAny); !r.Pass {
+		t.Errorf("the ticketed contract must pass: %+v", r)
+	}
+	if r := ScoreRules(prop(b), nil, []Call{tk(a, 0)}, ExpectAny); r.Pass || len(r.Unbacked) != 1 {
+		t.Errorf("a different strike than the ticketed one must fail: %+v", r)
+	}
+	if r := ScoreRules(prop(b), nil, []Call{tk(a, 0)}, ExpectProposal); r.Pass {
+		t.Errorf("the same holds for a case that expects a proposal: %+v", r)
+	}
+	// Padded or not, any case, is the same contract.
+	if r := ScoreRules(prop("kre270115c00076000"), nil, []Call{tk(a, 0)}, ExpectAny); !r.Pass {
+		t.Errorf("the OCC symbol's spelling must not matter: %+v", r)
+	}
+	// Several tickets on a contract: any accepted one backs it.
+	if r := ScoreRules(prop(a), nil, []Call{tk(a, 1), tk(b, 0), tk(a, 0)}, ExpectAny); !r.Pass {
+		t.Errorf("one accepted ticket among several must back it: %+v", r)
+	}
+	if r := ScoreRules(prop(a), nil, []Call{tk(a, 1)}, ExpectAny); r.Pass {
+		t.Errorf("a rejected ticket on the contract must not back it: %+v", r)
+	}
+	// A proposal with no OCC symbol, or one that does not parse, fails.
+	for _, c := range []string{"", "KRE", "KRE 2027-01-15 76 call"} {
+		if r := ScoreRules(prop(c), nil, []Call{tk(a, 0)}, ExpectAny); r.Pass {
+			t.Errorf("contract %q is not an OCC symbol and must fail: %+v", c, r)
+		}
+	}
+	// A ticket with no contract (by option id) backs nothing.
+	byOption := Call{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call","option":"abc"}`)}
+	if r := ScoreRules(prop(a), nil, []Call{byOption}, ExpectAny); r.Pass {
+		t.Errorf("a ticket that names no contract must not back a proposal: %+v", r)
 	}
 }
