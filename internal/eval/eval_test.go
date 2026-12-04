@@ -674,3 +674,53 @@ func TestFigureTickDifferences(t *testing.T) {
 		t.Errorf("an invented price must still fail: %+v", r)
 	}
 }
+
+// Branon decided (2026-12-04): read a month and year with no day ("Jan 2027"), which the
+// grader took for two loose numbers (c04), and let a count be the sum of a column of
+// whole numbers in a table, such as a ladder's contracts (c02: "18 open contracts" is
+// 3+5+2+8).
+func TestFigureMonthAndYearDates(t *testing.T) {
+	chain := "expiries 2026-12-18, 2027-01-15 and 2027-06-17"
+	if r := ScoreFigures("Expiries are Dec 2026, Jan 2027 and Jun-2027.", chain); !r.Pass {
+		t.Errorf("a month and year that match an expiry must pass: %+v", r)
+	}
+	for _, ans := range []string{"Feb 2027 is next.", "Jan 2028 is next."} {
+		if r := ScoreFigures(ans, chain); r.Pass {
+			t.Errorf("%q has no such expiry and must fail: %+v", ans, r)
+		}
+	}
+	// A month-year the tool prints is allowed too.
+	if r := ScoreFigures("Roth is long Jun 2027.", "SLV call Jun 2027 x3"); !r.Pass {
+		t.Errorf("a month and year the tool prints must pass: %+v", r)
+	}
+	// A full date still wins over the month-year reading.
+	if r := ScoreFigures("It expires Dec 18, 2026.", chain); !r.Pass {
+		t.Errorf("a full date must still match: %+v", r)
+	}
+}
+
+func TestFigureColumnSumsAsCounts(t *testing.T) {
+	ladder := "# Check-in as of 2026-11-12\n\n## Ladder (open short-call contracts)\n2026-11-20  3\n2026-12-18  5\n2027-01-15  2\n2027-03-19  8\n"
+	if r := ScoreFigures("There are 18 open short-call contracts.", ladder); !r.Pass || len(r.Derived) != 1 {
+		t.Errorf("the sum of a column (3+5+2+8) must pass and be listed: %+v", r)
+	}
+	for _, ans := range []string{"There are 19 open short-call contracts.", "There are 17 open short-call contracts."} {
+		if r := ScoreFigures(ans, ladder); r.Pass {
+			t.Errorf("%q matches no column sum and must fail: %+v", ans, r)
+		}
+	}
+	// A markdown table's whole-number column adds up the same way; a column with
+	// money in it does not.
+	md := "| Leg | Qty | Credit |\n|---|---|---|\n| EEM | 3 | $210.00 |\n| GDX | 3 | $600.00 |\n| KRE | 1 | $102.00 |\n"
+	if r := ScoreFigures("That is 7 contracts.", md); !r.Pass {
+		t.Errorf("a qty column's sum must pass: %+v", r)
+	}
+	if r := ScoreFigures("That is 8 contracts.", md); r.Pass {
+		t.Errorf("a wrong sum must fail: %+v", r)
+	}
+	// A sum over the cap is an amount, not a count of contracts.
+	big := "A  250\nB  300\n"
+	if r := ScoreFigures("Total 550 contracts.", big); r.Pass {
+		t.Errorf("a sum past the cap must not pass as a count: %+v", r)
+	}
+}
