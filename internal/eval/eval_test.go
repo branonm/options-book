@@ -645,3 +645,32 @@ func TestFigureDerivedCounts(t *testing.T) {
 		t.Errorf("a count that matches no table must fail: %+v", r)
 	}
 }
+
+// Branon decided (2026-12-04) that a difference of a cent or two between two printed
+// prices may be derived ("the closer is $0.01 too low": 0.43 - 0.42), which the floor of
+// 10 rejected in c05. It stays narrow: only a difference of two prices printed with
+// cents, and only up to $0.05, so an invented price still cannot match by chance.
+func TestFigureTickDifferences(t *testing.T) {
+	tool := "Rule 10 expects $0.43 for the closer; the live closer is $0.42. Fill $1.06 on 3 contracts."
+	if r := ScoreFigures("The live closer is $0.01 too low.", tool); !r.Pass || len(r.Derived) != 1 {
+		t.Errorf("a one-tick difference of two printed prices must pass and be listed: %+v", r)
+	}
+	for name, ans := range map[string]string{
+		"a difference no pair makes":       "The closer is $0.02 too low.",
+		"a larger difference":              "The fill is $0.64 above the closer.",
+		"a sum of two prices":              "Together that is $0.85.",
+		"an unrelated price beside a tick": "The closer is 0.01 low and the fee is 2.00.",
+	} {
+		if r := ScoreFigures(ans, tool); r.Pass {
+			t.Errorf("%s must fail: %+v", name, r)
+		}
+	}
+	// Prices printed without cents, or counts, are not operands.
+	if r := ScoreFigures("It is off by 0.01.", "strike 70 and 69 with 1 contract"); r.Pass {
+		t.Errorf("a difference of whole numbers must not pass as a tick: %+v", r)
+	}
+	// The floor still holds above the cap: an invented $1.15 is not 0.40 + 0.75 or any difference.
+	if r := ScoreFigures("Credit $1.15.", "bid 0.40 and ask 0.75"); r.Pass {
+		t.Errorf("an invented price must still fail: %+v", r)
+	}
+}

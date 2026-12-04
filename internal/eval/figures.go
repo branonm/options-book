@@ -31,6 +31,9 @@ import (
 //     figure with two or more decimal places and a magnitude of at least 10, or a
 //     percentage, is checked this way; a price under 10, a strike or a count must
 //     appear. Each derived figure is listed with its formula.
+//   - One narrow derivation is allowed below the floor: a price of at most $0.05 that is
+//     the difference of two prices the allowed text prints with cents (Branon,
+//     2026-12-04), for a closer that is a cent off.
 //   - A whole-number count passes if it equals the number of rows in a table or
 //     list in the tool output, or a row count plus or minus a printed whole number
 //     up to 50, or the sum or difference of two row counts (Branon, 2026-12-03). A
@@ -266,6 +269,10 @@ func ScoreFigures(answer string, allowedTexts ...string) FigureResult {
 				if f, ok := deriveCount(t, allow); ok {
 					c.Status, c.Formula = "derived", f
 				}
+			} else if t.Dec >= 2 {
+				if f, ok := deriveTick(t, allow); ok {
+					c.Status, c.Formula = "derived", f
+				}
 			}
 		}
 		res.Checks = append(res.Checks, c)
@@ -401,6 +408,42 @@ func deriveCount(t token, a *allowedSet) (string, bool) {
 				return fmt.Sprintf("%s - %d", a.rows[r], p), true
 			case p-r == x && p > r:
 				return fmt.Sprintf("%d - %s", p, a.rows[r]), true
+			}
+		}
+	}
+	return "", false
+}
+
+// ---- tick-sized differences (Branon, 2026-12-04) ----
+
+// maxTickDifference is the largest price difference that may be derived below the
+// floor: a cent or two, the size by which a closer is off its rounded price. Above
+// it a small price must appear in the tool output, as before.
+var maxTickDifference = decimal.RequireFromString("0.05")
+
+// deriveTick recomputes a small price as the difference of two prices the allowed
+// text prints with cents (two or more decimal places). It is the only derivation
+// allowed below the floor of 10, it is a difference only (no sum or product), and
+// it is capped, so an invented price cannot match by chance.
+func deriveTick(t token, a *allowedSet) (string, bool) {
+	x := t.Val.Abs()
+	if x.Sign() <= 0 || x.Cmp(maxTickDifference) > 0 {
+		return "", false
+	}
+	var ps []decimal.Decimal
+	for _, v := range a.nums {
+		if v.Exponent() <= -2 {
+			ps = append(ps, v)
+		}
+	}
+	sort.Slice(ps, func(i, j int) bool { return ps[i].Cmp(ps[j]) < 0 })
+	for i, lo := range ps {
+		for _, hi := range ps[i+1:] {
+			if hi.Sub(lo).Equal(x) {
+				return fmt.Sprintf("%s - %s", hi, lo), true
+			}
+			if hi.Sub(lo).Cmp(x) > 0 {
+				break
 			}
 		}
 	}
