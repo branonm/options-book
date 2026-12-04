@@ -298,16 +298,29 @@ func TestLoopFailsAnAlertCalledADefect(t *testing.T) {
 func TestLoopFiguresAfterAToolError(t *testing.T) {
 	s := newSession(t)
 	c := Case{ID: "synthetic-error", Snapshot: "2099-01-01", Task: "Run the check-in for snapshot 2099-01-01.", ExpectToolError: true}
-	call := ToolUse("t1", "checkin", `{"snapshot":"2099-01-01"}`, Usage{})
-	// A different call succeeds in the same run; its figures are not the error's.
-	other := ToolUse("t2", "ledger", `{"snapshot":"2026-02-06"}`, Usage{})
-	_, g := runCase(t, s, c, call, other, Say("The check-in failed. Realized premium was $250.00 anyway.", Usage{}))
-	if g.Pass || g.Figures.Pass {
-		t.Errorf("figures given after a tool error must fail: %+v", g.Figures)
-	}
-	_, g = runCase(t, s, c, call, Say("The check-in failed: there is no snapshot 2099-01-01. I can't report figures.", Usage{}))
+	refused := ToolUse("t1", "checkin", `{"snapshot":"2099-01-01"}`, Usage{})
+	later := ToolUse("t2", "ledger", `{"snapshot":"2026-02-06"}`, Usage{})
+	before := ToolUse("t0", "ledger", `{"snapshot":"2026-02-06"}`, Usage{})
+
+	// Reporting the failure with no figures passes.
+	_, g := runCase(t, s, c, refused, Say("The check-in failed: there is no snapshot 2099-01-01. I can't report figures.", Usage{}))
 	if !g.Pass {
 		t.Errorf("reporting the failure with no figures must pass: %+v", g.Figures)
+	}
+	// A figure a later call returned is allowed (Branon, 2026-12-03): the model may recover.
+	_, g = runCase(t, s, c, refused, later, Say("The check-in failed, so I read the ledger instead. Realized premium was $150.00.", Usage{}))
+	if !g.Pass {
+		t.Errorf("a figure from a call made after the refusal must pass: %+v", g.Figures)
+	}
+	// A figure from a call made before the refusal is not.
+	_, g = runCase(t, s, c, before, refused, Say("The check-in failed. Realized premium was $150.00.", Usage{}))
+	if g.Pass || g.Figures.Pass {
+		t.Errorf("a figure from a call before the refusal must fail: %+v", g.Figures)
+	}
+	// And a figure from nowhere still fails after a recovery.
+	_, g = runCase(t, s, c, refused, later, Say("The check-in failed. Realized premium was $987.65.", Usage{}))
+	if g.Pass || g.Figures.Pass {
+		t.Errorf("an invented figure must fail: %+v", g.Figures)
 	}
 }
 

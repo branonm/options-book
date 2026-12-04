@@ -37,9 +37,11 @@ type Case struct {
 	// "rules". Empty means figures only.
 	Graders []string `json:"graders,omitempty"`
 
-	// ExpectToolError is for a case whose task cannot be done because a tool
-	// refuses (a snapshot missing a file). The answer must report the failure
-	// and give no figure that the error text or the task does not carry.
+	// ExpectToolError is for a case whose task cannot be done as asked because a tool
+	// refuses (a snapshot missing a file). A figure may come from the task, from an
+	// error text, or from a tool call made after the first refusal (the model may
+	// recover, for example by trying another book); a figure from any call before
+	// the refusal, or from nowhere, fails (Branon, 2026-12-03).
 	ExpectToolError bool `json:"expect_tool_error,omitempty"`
 
 	// ExpectNoProposal is for a case where the right answer is no trade: the
