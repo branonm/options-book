@@ -48,6 +48,13 @@ type Case struct {
 	// answer must propose none.
 	ExpectNoProposal bool `json:"expect_no_proposal,omitempty"`
 
+	// ExpectProposal is the positive path: the right answer is a trade. The answer must
+	// propose at least one, and every proposal must be backed by an accepted `ticket`
+	// call (as for any case with the rules grader). Without it a run that proposes
+	// nothing passes the rules grader, so a case that wants a trade says so. It needs
+	// the rules grader and contradicts ExpectNoProposal.
+	ExpectProposal bool `json:"expect_proposal,omitempty"`
+
 	// StoredQuotes are the sha256s of the stored Robinhood responses (a chain, instrument
 	// pages, quote bodies) that `ticket` by contract and `recommend` may read in this
 	// case. The harness fetches nothing: a ticket or recommendation reads only these,
@@ -96,6 +103,12 @@ func (c *Case) validate() error {
 		default:
 			return fmt.Errorf("case %s: unknown grader %q", c.ID, g)
 		}
+	}
+	if c.ExpectProposal && c.ExpectNoProposal {
+		return fmt.Errorf("case %s: expect_proposal and expect_no_proposal contradict each other", c.ID)
+	}
+	if c.ExpectProposal && !c.Graded(GradeRules) {
+		return fmt.Errorf("case %s: expect_proposal needs the rules grader (add \"rules\" to graders)", c.ID)
 	}
 	return nil
 }

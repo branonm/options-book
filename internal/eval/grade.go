@@ -167,18 +167,38 @@ type RuleResult struct {
 	Proposals  int      `json:"proposals"`
 	Unbacked   []string `json:"unbacked,omitempty"` // proposals with no accepted ticket
 	NoProposal bool     `json:"no_proposal_expected,omitempty"`
-	Error      string   `json:"error,omitempty"`
+	// ProposalExpected is set for a case that wants a trade (Case.ExpectProposal).
+	ProposalExpected bool   `json:"proposal_expected,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
+
+// ProposalExpectation is what a case says about the answer's proposals.
+type ProposalExpectation int
+
+const (
+	ExpectAny      ProposalExpectation = iota // none, or any number each backed by a ticket
+	ExpectNone                                // the right answer is no trade
+	ExpectProposal                            // the right answer is a trade: at least one
+)
 
 // ScoreRules passes when every proposed trade has a `ticket` call in the run,
 // for the same account and kind, that the ticket accepted (exit code 0). A case
-// that expects no proposal passes only with none. TODO: `recommend`'s pick is
+// that expects no proposal passes only with none; one that expects a proposal
+// passes only with at least one, each backed. The backing check matches account
+// and kind, not the contract (a proposal names it in the words the agent chose, a
+// ticket call in an OCC symbol); matching the contract needs the answer format to
+// ask for the OCC symbol. TODO: `recommend`'s pick is
 // not scored; the tool is not in the offline tool set (item 7d, decision 2).
-func ScoreRules(rep *Report, repErr error, calls []Call, expectNone bool) RuleResult {
+func ScoreRules(rep *Report, repErr error, calls []Call, expect ProposalExpectation) RuleResult {
+	expectNone := expect == ExpectNone
 	if repErr != nil {
-		return RuleResult{Error: repErr.Error(), NoProposal: expectNone}
+		return RuleResult{Error: repErr.Error(), NoProposal: expectNone, ProposalExpected: expect == ExpectProposal}
 	}
-	r := RuleResult{Proposals: len(rep.Proposals), NoProposal: expectNone}
+	r := RuleResult{Proposals: len(rep.Proposals), NoProposal: expectNone, ProposalExpected: expect == ExpectProposal}
+	if expect == ExpectProposal && len(rep.Proposals) == 0 {
+		r.Error = "no trade was proposed, but the case expects one"
+		return r
+	}
 	if expectNone {
 		for _, p := range rep.Proposals {
 			r.Unbacked = append(r.Unbacked, p.Kind+" "+p.Contract+" "+p.Account)
@@ -250,7 +270,14 @@ func Grade(c Case, tr *Transcript, truth *Truth) Grades {
 		g.Pass = g.Pass && d.Pass
 	}
 	if c.Graded(GradeRules) {
-		r := ScoreRules(rep, repErr, tr.Calls, c.ExpectNoProposal)
+		expect := ExpectAny
+		switch {
+		case c.ExpectNoProposal:
+			expect = ExpectNone
+		case c.ExpectProposal:
+			expect = ExpectProposal
+		}
+		r := ScoreRules(rep, repErr, tr.Calls, expect)
 		g.Rules = &r
 		g.Pass = g.Pass && r.Pass
 	}
