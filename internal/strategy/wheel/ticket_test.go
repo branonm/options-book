@@ -300,3 +300,41 @@ func TestTicketNoCapNoConcentrationRejection(t *testing.T) {
 		t.Errorf("rejected for concentration with no caps: %v", tk.Rejections)
 	}
 }
+
+// A limit below the bid prints the gap, per share and per contract, so the agent copies it
+// rather than subtracting (the c13 figure failures, 12/04). The contract multiplier comes
+// from the rules, and an accepted ticket carries no gap.
+func TestTicketBelowBidPrintsTheGap(t *testing.T) {
+	r := loadRules(t)
+	bk := ticketBook("AAA", 300, "60", "1500", "50", "100000", "0")
+	opt := option("AAA", "call", "60", "2027-01-15", "1.10", "1.20", "0.30", 900, sessionQuote)
+
+	tk, err := bk.Ticket(r, Proposal{Account: "roth", Kind: TradeCoveredCall, Limit: d("1.00"), Option: opt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantMsg = "limit $1.00 is below the bid $1.10 by $0.10 ($10.00 per contract) (Part D: don't sell below the bid)"
+	if tk.Accepted || !has(tk.Rejections, wantMsg) {
+		t.Errorf("want %q, got %v", wantMsg, tk.Rejections)
+	}
+
+	// Not hard-coded to 100 shares a contract.
+	r10 := *r
+	r10.LotSize.SharesPerContract = 10
+	tk, err = bk.Ticket(&r10, Proposal{Account: "roth", Kind: TradeCoveredCall, Limit: d("1.00"), Option: opt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(tk.Rejections, "by $0.10 ($1.00 per contract)") {
+		t.Errorf("the per-contract gap must use the rules' lot size: %v", tk.Rejections)
+	}
+
+	// At the bid the ticket has no gap line, and no other reason gains a figure.
+	tk, err = bk.Ticket(r, Proposal{Account: "roth", Kind: TradeCoveredCall, Limit: d("1.10"), Option: opt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(tk.Rejections, "below the bid") {
+		t.Errorf("a limit at the bid is not below it: %v", tk.Rejections)
+	}
+}

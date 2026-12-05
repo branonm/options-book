@@ -215,7 +215,10 @@ func (bk *Book) Ticket(r *rules.Rules, p Proposal) (*Ticket, error) {
 		t.reject("limit must be > 0")
 	}
 	if t.Bid.IsPositive() && p.Limit.LessThan(t.Bid) {
-		t.reject("limit $%s is below the bid $%s (Part D: don't sell below the bid)", p.Limit.StringFixed(2), t.Bid.StringFixed(2))
+		// The gap is printed so the agent copies it rather than doing the subtraction itself.
+		gap := t.Bid.Sub(p.Limit)
+		t.reject("limit $%s is below the bid $%s by $%s ($%s per contract) (Part D: don't sell below the bid)",
+			p.Limit.StringFixed(2), t.Bid.StringFixed(2), gap.StringFixed(2), gap.Mul(mult).StringFixed(2))
 	}
 	if tick := instrumentTick(in.Ticks.Cutoff.Text, in.Ticks.Below.Text, in.Ticks.Above.Text, p.Limit); tick.IsPositive() && !p.Limit.Mod(tick).IsZero() {
 		t.reject("limit $%s is not on the contract's $%s tick", p.Limit.String(), tick.String())
