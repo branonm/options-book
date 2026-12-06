@@ -14,33 +14,11 @@ var update = flag.Bool("update", false, "rewrite testdata/chunks.golden.json")
 // The synthetic corpus lives in the synthetic repo; synthfixture writes it.
 const corpusDir = "../../testdata/synthetic/corpus"
 
-var corpusFiles = []struct {
-	path string
-	kind Kind
-}{
-	{"rulebook.md", KindRulebook},
-	{"decisions.md", KindLog},
-	{"bugs.md", KindLog},
-	{"example.md", KindDoc},
-}
-
 func syntheticSources(t *testing.T) []Source {
 	t.Helper()
-	fsys := os.DirFS(corpusDir)
-	var srcs []Source
-	for _, f := range corpusFiles {
-		s, err := ReadFile(fsys, f.path, f.kind, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		srcs = append(srcs, s)
-	}
-	for _, id := range []string{"2026-02-06", "2026-02-13"} {
-		body, err := os.ReadFile(corpusDir + "/checkin-" + id + ".txt")
-		if err != nil {
-			t.Fatal(err)
-		}
-		srcs = append(srcs, CheckinSource(id, body))
+	srcs, err := ReadCorpus(os.DirFS(corpusDir))
+	if err != nil {
+		t.Fatal(err)
 	}
 	return srcs
 }
