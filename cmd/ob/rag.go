@@ -9,7 +9,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"os"
 	"sort"
 
 	"github.com/branonm/options-book/internal/embed"
@@ -26,7 +25,12 @@ func runRAG(args []string) error {
 	postgres := fset.String("postgres", "", "a PostgreSQL store, as a DSN (it may carry a password; it is never printed)")
 	cloudsql := fset.String("cloudsql", "", "a Cloud SQL store, PROJECT:REGION:INSTANCE/DATABASE/IAM_USER")
 	serverRole := fset.String("server-role", "", "migrate: the database role to grant SELECT on the index tables, and nothing else")
-	corpus := fset.String("corpus", "", "rebuild: the corpus directory (holds corpus.json)")
+	corpus := fset.String("corpus", "", "rebuild: a corpus directory (holds corpus.json)")
+	corpusBucket := fset.String("corpus-bucket", "", "rebuild: the private config bucket, whose corpus/ prefix holds corpus.json and the documents; each version is the object generation")
+	notesBucket := fset.String("notes-bucket", "", "rebuild: the notes bucket, for manifest sources with origin note; each version is the note generation")
+	checkinSource := fset.String("checkin-source", "", "rebuild: where check-in reports are made from, files | postgres=DSN | cloudsql=INSTANCE/DATABASE/USER (read-only); uses --book and its config flags")
+	var book bookFlags
+	book.register(fset)
 	embedder := fset.String("embedder", "", "rebuild: fake (offline, for development) or vertex (billed)")
 	model := fset.String("model", "", "rebuild --embedder vertex: the Vertex publisher model id (no default: the owner picks it)")
 	dims := fset.Int("dims", 0, "rebuild: the vector length (vertex: outputDimensionality, 0 for the model's own; fake: default 64)")
@@ -59,20 +63,23 @@ func runRAG(args []string) error {
 	// Everything that can be refused is refused before the store is opened.
 	var emb embed.Embedder
 	var chunks []rag.Chunk
+	var skipped []string
 	if sub == "rebuild" {
 		var err error
 		if emb, err = newEmbedder(*embedder, *model, *dims, *project, *location, *maxBatch, *noTask, *spend, *dry); err != nil {
 			return err
 		}
-		if *corpus == "" {
-			return fmt.Errorf("ob rag rebuild: --corpus DIR is required")
-		}
-		srcs, err := rag.ReadCorpus(os.DirFS(*corpus))
+		loaded, err := corpusFlags{dir: *corpus, bucket: *corpusBucket, notesBucket: *notesBucket, checkinSource: *checkinSource, book: book}.load(context.Background())
 		if err != nil {
 			return err
 		}
-		if chunks, err = rag.ChunkCorpus(srcs); err != nil {
+		if chunks, err = rag.ChunkCorpus(loaded.Sources); err != nil {
 			return err
+		}
+		skipped = loaded.Skipped
+		fmt.Printf("Corpus: %d sources, %d chunks.\n", len(loaded.Sources), len(chunks))
+		for _, s := range skipped {
+			fmt.Printf("  check-in skipped: %s\n", s)
 		}
 	}
 

@@ -1,17 +1,13 @@
 package rag
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"sort"
 	"sync"
 
 	"github.com/branonm/options-book/internal/embed"
 )
-
-func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
 
 // Embedding is one chunk's vector under one model.
 type Embedding struct {
