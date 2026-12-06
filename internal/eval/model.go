@@ -59,12 +59,27 @@ type Usage struct {
 	OutputTokens        int64 `json:"output_tokens"`
 	CacheCreationTokens int64 `json:"cache_creation_input_tokens"`
 	CacheReadTokens     int64 `json:"cache_read_input_tokens"`
+	// InferenceGeo is where the API says the call ran, as it returned it (usage.inference_geo),
+	// so a cost priced for the default geography can be checked against it. Empty when the API
+	// returned none; MixedGeo when one run's calls report different values.
+	InferenceGeo string `json:"inference_geo,omitempty"`
 }
 
-// Add returns the sum of two usages.
+// MixedGeo is the InferenceGeo of a Usage summed over calls that reported different values.
+const MixedGeo = "mixed"
+
+// Add returns the sum of two usages. A call that reported no geography does not change the
+// sum's; two different reported values make it MixedGeo.
 func (u Usage) Add(o Usage) Usage {
+	geo := u.InferenceGeo
+	switch {
+	case geo == "":
+		geo = o.InferenceGeo
+	case o.InferenceGeo != "" && o.InferenceGeo != geo:
+		geo = MixedGeo
+	}
 	return Usage{u.InputTokens + o.InputTokens, u.OutputTokens + o.OutputTokens,
-		u.CacheCreationTokens + o.CacheCreationTokens, u.CacheReadTokens + o.CacheReadTokens}
+		u.CacheCreationTokens + o.CacheCreationTokens, u.CacheReadTokens + o.CacheReadTokens, geo}
 }
 
 // Response is the model's reply.
