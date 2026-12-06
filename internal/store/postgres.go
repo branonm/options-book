@@ -34,14 +34,15 @@ type Postgres struct {
 var postgresSchema string
 
 // NewPostgres connects with a libpq-style DSN. A non-empty schema is put first
-// on the connection's search_path, which is how tests get a store of their own.
+// on the connection's search_path (followed by public, where the pgvector
+// extension's types live), which is how tests get a store of their own.
 func NewPostgres(ctx context.Context, dsn, schema string) (*Postgres, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("postgres DSN: %w", err)
 	}
 	if schema != "" {
-		cfg.ConnConfig.RuntimeParams["search_path"] = pgx.Identifier{schema}.Sanitize()
+		cfg.ConnConfig.RuntimeParams["search_path"] = pgx.Identifier{schema}.Sanitize() + ", public"
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

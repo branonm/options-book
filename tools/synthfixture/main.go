@@ -90,9 +90,18 @@ func writeCorpus() {
 	write("corpus/decisions.md", []byte(corpusDecisions))
 	write("corpus/bugs.md", []byte(corpusBugs))
 	write("corpus/example.md", []byte(corpusExample))
-	for _, id := range []string{"2026-02-06", "2026-02-13"} {
-		write("corpus/checkin-"+id+".txt", []byte(runReport("checkin", "-snapshot", layout.Snapshot(id))))
+	sources := []map[string]string{
+		{"name": "bugs.md", "path": "bugs.md", "kind": "log"},
+		{"name": "decisions.md", "path": "decisions.md", "kind": "log"},
+		{"name": "example.md", "path": "example.md", "kind": "doc"},
+		{"name": "rulebook.md", "path": "rulebook.md", "kind": "rulebook"},
 	}
+	for _, id := range []string{"2026-02-06", "2026-02-13"} {
+		file := "checkin-" + id + ".txt"
+		write("corpus/"+file, []byte(runReport("checkin", "-snapshot", layout.Snapshot(id))))
+		sources = append(sources, map[string]string{"name": "checkin:" + id, "path": file, "kind": "checkin"})
+	}
+	writeJSON("corpus/corpus.json", map[string]any{"sources": sources})
 }
 
 // ---- ids ----
