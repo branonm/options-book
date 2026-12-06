@@ -1,0 +1,25 @@
+# Check-in as of 2026-02-06
+
+1 defects · 0 alerts · 29 checks passed
+
+## Defects (fix the order)
+ACCOUNT  CHECK         SUBJECT              EXPECTED  ACTUAL  RULE
+roth     closer_price  BBB $85c 2026-02-20  $1.00     $1.10   Rule 10
+
+## Closers (Rule 10)
+ACCOUNT  LEG                  QTY  FILL   EXPECTED  LIVE   TIF  DTE
+roth     AAA $55c 2026-03-20  3    $1.50  $0.75     $0.75  gtc  42
+roth     BBB $85c 2026-02-20  1    $2.00  $1.00     $1.10  gtc  14
+trad     CCC $44c 2026-02-20  2    $0.80  $0.40     $0.40  gtc  14
+
+## Premium
+  Realized (all accounts):         $250.00
+  Open short-call credit (gross):  $810.00
+  Open net at live closers:        $395.00
+  Open net at Rule 10 closers:     $405.00
+  Expected total (realized + open net at live closers): $645.00
+  Prices are the snapshot's quotes; intraday snapshots are provisional.
+
+## Ladder (open short-call contracts)
+  2026-02-20  3
+  2026-03-20  3

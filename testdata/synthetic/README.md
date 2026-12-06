@@ -5,6 +5,9 @@ MCP responses. No real account, holding, price or date of a trade is in it. The 
 manifests are made by the repo's own commands (history add, snapshot, expirations), so they
 are sealed the way real ones are.
 
+`corpus/` is the synthetic retrieval corpus for `internal/rag`: four fictional documents (rulebook, decision
+log, bug log, worked example) and the two check-in reports `ob checkin` prints for the snapshots below.
+
 Two accounts, **roth** (••0001) and **trad** (••0002); campaign start 2026-01-05. Symbols AAA, BBB, CCC.
 
 ## Hand-computed figures (what the tests pin)

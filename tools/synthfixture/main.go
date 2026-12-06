@@ -14,6 +14,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -63,6 +64,35 @@ func run(args ...string) string {
 		must(fmt.Errorf("ob %s: %v\n%s", strings.Join(args, " "), err, o.String()))
 	}
 	return o.String()
+}
+
+// runReport is run for a command whose exit code 1 means "the book is wrong",
+// as checkin's does: the output is wanted either way.
+func runReport(args ...string) string {
+	abs, err := filepath.Abs(*obBin)
+	must(err)
+	cmd := exec.Command(abs, args...)
+	cmd.Dir = *out
+	var o bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &o, &o
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 1 {
+			must(fmt.Errorf("ob %s: %v\n%s", strings.Join(args, " "), err, o.String()))
+		}
+	}
+	return o.String()
+}
+
+// writeCorpus writes the synthetic retrieval corpus under corpus/.
+func writeCorpus() {
+	write("corpus/rulebook.md", []byte(corpusRulebook))
+	write("corpus/decisions.md", []byte(corpusDecisions))
+	write("corpus/bugs.md", []byte(corpusBugs))
+	write("corpus/example.md", []byte(corpusExample))
+	for _, id := range []string{"2026-02-06", "2026-02-13"} {
+		write("corpus/checkin-"+id+".txt", []byte(runReport("checkin", "-snapshot", layout.Snapshot(id))))
+	}
 }
 
 // ---- ids ----
@@ -252,6 +282,7 @@ func main() {
 	snapshotA()
 	snapshotB()
 	run("book", "-snapshot", layout.Snapshot("2026-02-13"), "-into", "wheel-book.md")
+	writeCorpus()
 	write("README.md", []byte(readme))
 	fmt.Println("wrote", *out)
 }
@@ -484,6 +515,9 @@ Everything here is fictional, written by ` + "`go run ./tools/synthfixture`" + `
 MCP responses. No real account, holding, price or date of a trade is in it. The order log and
 manifests are made by the repo's own commands (history add, snapshot, expirations), so they
 are sealed the way real ones are.
+
+` + "`corpus/`" + ` is the synthetic retrieval corpus for ` + "`internal/rag`" + `: four fictional documents (rulebook, decision
+log, bug log, worked example) and the two check-in reports ` + "`ob checkin`" + ` prints for the snapshots below.
 
 Two accounts, **roth** (••0001) and **trad** (••0002); campaign start 2026-01-05. Symbols AAA, BBB, CCC.
 
