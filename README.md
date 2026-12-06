@@ -31,7 +31,7 @@ fictional accounts, a few symbols (AAA, BBB, CCC), two sealed snapshots and a ge
 Nothing in this repository comes from a real account.
 
 To run the store tests against a PostgreSQL backend too, point `POSTGRES_DSN` at a database the
-test may create schemas in (PostgreSQL 16 locally is enough; each run uses a scratch schema of its
+test may create schemas in (PostgreSQL 18 locally is enough, and the index tests need the pgvector extension in it, built for that version, or they skip; each run uses a scratch schema of its
 own and removes stale ones). Without it those tests are skipped:
 
 ```sh

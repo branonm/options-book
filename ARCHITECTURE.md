@@ -17,7 +17,7 @@ flowchart TB
     mcp["<b>ob-mcp</b> on Cloud Run (Go)<br/>check-ins, tickets, recommend, notes<br/>read + insert-only, no order tools"]
     sm["Secret Manager<br/>Robinhood token, Alpaca paper key"]
     refresh["Credential refresh job<br/>daily; the token's only writer"]
-    sql[("Cloud SQL, PostgreSQL 16<br/>append-only: grants + trigger")]
+    sql[("Cloud SQL, PostgreSQL 18<br/>append-only: grants + trigger")]
     cfg["Config bucket<br/>accounts, books, rules"]
     notes["Notes bucket<br/>working notes, every version kept"]
     tfstate["Terraform state bucket"]
@@ -290,7 +290,7 @@ byte.
 
 Acceptance, golden, diff and reconcile tests loop over `storetest.Sources(t)`: `files`,
 `memory` (the repo imported into the in-memory store) and `postgres` when `POSTGRES_DSN` names a local
-PostgreSQL 16. A test that must hold on real data should do the same.
+PostgreSQL 18. A test that must hold on real data should do the same.
 
 **Paths come from `internal/layout`.** Never write `"snapshots/" + id`, `"history/…"`, a
 config path, or a snapshot file name such as `"equity_quotes.json"` in non-test code: call

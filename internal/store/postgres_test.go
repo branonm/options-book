@@ -15,7 +15,7 @@ import (
 
 // The DB contract is run on every backend that is available: Mem always, and
 // PostgreSQL when POSTGRES_DSN names a database the test may create schemas in
-// (a local PostgreSQL 16 is enough; see docs/cloud-sql-design.md).
+// (a local PostgreSQL 18 is enough; the index tests also need the pgvector extension and skip without it; see docs/cloud-sql-design.md).
 
 func TestDBContract(t *testing.T) {
 	t.Run("memory", func(t *testing.T) { dbContract(t, NewMem()) })
