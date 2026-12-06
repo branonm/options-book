@@ -62,6 +62,7 @@ func runRAG(args []string) error {
 
 	// Everything that can be refused is refused before the store is opened.
 	var emb embed.Embedder
+	var sources []rag.Source
 	var chunks []rag.Chunk
 	var skipped []string
 	if sub == "rebuild" {
@@ -77,6 +78,7 @@ func runRAG(args []string) error {
 			return err
 		}
 		skipped = loaded.Skipped
+		sources = loaded.Sources
 		fmt.Printf("Corpus: %d sources, %d chunks.\n", len(loaded.Sources), len(chunks))
 		for _, s := range skipped {
 			fmt.Printf("  check-in skipped: %s\n", s)
@@ -99,15 +101,15 @@ func runRAG(args []string) error {
 		if err := pg.MigrateRAG(ctx, *serverRole); err != nil {
 			return err
 		}
-		fmt.Printf("Migrated %s: the pgvector extension, the chunk and embedding tables, and the triggers that refuse UPDATE, DELETE and TRUNCATE.\n", label)
+		fmt.Printf("Migrated %s: the pgvector extension, the chunk, embedding and source_body tables, and the triggers that refuse UPDATE, DELETE and TRUNCATE.\n", label)
 		if *serverRole != "" {
-			fmt.Printf("Granted %s SELECT on both tables, and nothing else.\n", *serverRole)
+			fmt.Printf("Granted %s SELECT on the three tables, and nothing else.\n", *serverRole)
 		}
 	case "check-append-only":
 		if err := pg.CheckAppendOnlyRAG(ctx); err != nil {
 			return err
 		}
-		fmt.Printf("%s refuses UPDATE, DELETE and TRUNCATE on chunk and embedding for the connected user (each was tried in a transaction that was rolled back).\n", label)
+		fmt.Printf("%s refuses UPDATE, DELETE and TRUNCATE on chunk, embedding and source_body for the connected user (each was tried in a transaction that was rolled back).\n", label)
 	case "status":
 		shas, err := pg.ChunkSHAs(ctx)
 		if err != nil {
@@ -127,16 +129,16 @@ func runRAG(args []string) error {
 			fmt.Printf("  %d embeddings under %s\n", counts[m], m)
 		}
 	case "rebuild":
-		rep, err := rag.Rebuild(ctx, pg, emb, chunks, rag.RebuildOptions{Batch: *batch, DryRun: *dry})
+		rep, err := rag.Rebuild(ctx, pg, emb, sources, chunks, rag.RebuildOptions{Batch: *batch, DryRun: *dry})
 		if err != nil {
 			return fmt.Errorf("rebuild stopped (what was embedded is kept; run it again to resume): %w", err)
 		}
 		if *dry {
-			fmt.Printf("Dry run on %s: nothing stored, nothing sent. %d chunks in the corpus; %d are not in the index; %d have no embedding under %s (%d characters would be sent).\n",
-				label, rep.Chunks, rep.ChunksAdded, rep.ToEmbed, emb.Model(), rep.CharsToEmbed)
+			fmt.Printf("Dry run on %s: nothing stored, nothing sent. %d sources (%d new to the index) and %d chunks (%d new); %d chunks have no embedding under %s (%d characters would be sent).\n",
+				label, rep.Sources, rep.SourcesAdded, rep.Chunks, rep.ChunksAdded, rep.ToEmbed, emb.Model(), rep.CharsToEmbed)
 			return nil
 		}
-		fmt.Printf("Rebuilt %s: %d chunks in the corpus, %d added; %d embedded under %s", label, rep.Chunks, rep.ChunksAdded, rep.Embedded, emb.Model())
+		fmt.Printf("Rebuilt %s: %d sources (%d stored), %d chunks (%d added); %d embedded under %s", label, rep.Sources, rep.SourcesAdded, rep.Chunks, rep.ChunksAdded, rep.Embedded, emb.Model())
 		if rep.Dims > 0 {
 			fmt.Printf(" (%d dimensions, %d characters sent)", rep.Dims, rep.CharsToEmbed)
 		}

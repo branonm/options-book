@@ -56,3 +56,35 @@ CREATE OR REPLACE TRIGGER chunk_no_change
 CREATE OR REPLACE TRIGGER embedding_no_change
   BEFORE UPDATE OR DELETE OR TRUNCATE ON embedding
   FOR EACH STATEMENT EXECUTE FUNCTION rag_refuse_change();
+
+-- source_body: the whole text of every source document that was indexed, one row
+-- per (source, version), so a citation can be checked against its full original
+-- (rag.Chunk.Check) whatever later happens to the bucket, the notes or the code
+-- that made a check-in report. The sha256 column must be the sha256 of the body,
+-- which the database checks itself. Same rules as the other two tables: create-only.
+CREATE TABLE IF NOT EXISTS source_body (
+  source     text        NOT NULL CHECK (source <> ''),
+  version    text        NOT NULL CHECK (version <> ''),
+  kind       text        NOT NULL CHECK (kind <> ''),
+  doc_date   text        NOT NULL DEFAULT '' CHECK (doc_date = '' OR doc_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  sha256     text        NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  body       text        NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (source, version),
+  CHECK (encode(sha256(convert_to(body, 'UTF8')), 'hex') = sha256)
+);
+
+-- A chunk's source copy must be stored. (chunk exists from the first migration,
+-- empty or not: adding the constraint is the one change to it.)
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_constraint WHERE conname = 'chunk_source_fk' AND conrelid = 'chunk'::regclass) THEN
+    ALTER TABLE chunk ADD CONSTRAINT chunk_source_fk
+      FOREIGN KEY (source, version) REFERENCES source_body (source, version);
+  END IF;
+END
+$$;
+
+CREATE OR REPLACE TRIGGER source_body_no_change
+  BEFORE UPDATE OR DELETE OR TRUNCATE ON source_body
+  FOR EACH STATEMENT EXECUTE FUNCTION rag_refuse_change();

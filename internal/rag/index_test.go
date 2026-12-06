@@ -15,13 +15,18 @@ import (
 
 const corpusDir = "../../testdata/synthetic/corpus"
 
-func syntheticChunks(t *testing.T) []rag.Chunk {
+func syntheticSources(t *testing.T) []rag.Source {
 	t.Helper()
 	srcs, err := rag.ReadCorpus(os.DirFS(corpusDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := rag.ChunkCorpus(srcs)
+	return srcs
+}
+
+func syntheticChunks(t *testing.T) []rag.Chunk {
+	t.Helper()
+	cs, err := rag.ChunkCorpus(syntheticSources(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +34,7 @@ func syntheticChunks(t *testing.T) []rag.Chunk {
 }
 
 func TestMemIndex(t *testing.T) {
-	ragtest.Contract(t, func(*testing.T) rag.Index { return rag.NewMem() }, syntheticChunks(t))
+	ragtest.Contract(t, func(*testing.T) rag.Index { return rag.NewMem() }, syntheticSources(t))
 }
 
 type failingEmbedder struct{ after, calls int }
@@ -46,15 +51,16 @@ func (f *failingEmbedder) Embed(_ context.Context, _ embed.Task, texts []string)
 // A failed run keeps what it finished, and the next run does only the rest.
 func TestRebuildResumes(t *testing.T) {
 	ctx := context.Background()
+	srcs := syntheticSources(t)
 	chunks := syntheticChunks(t)
 	idx := rag.NewMem()
 	flaky := &failingEmbedder{after: 2}
-	rep, err := rag.Rebuild(ctx, idx, flaky, chunks, rag.RebuildOptions{Batch: 4})
+	rep, err := rag.Rebuild(ctx, idx, flaky, srcs, chunks, rag.RebuildOptions{Batch: 4})
 	if err == nil || rep.Embedded != 8 {
 		t.Fatalf("want an error after 8 embeddings, got %d, %v", rep.Embedded, err)
 	}
 	flaky.after = 1 << 30
-	rep, err = rag.Rebuild(ctx, idx, flaky, chunks, rag.RebuildOptions{Batch: 4})
+	rep, err = rag.Rebuild(ctx, idx, flaky, srcs, chunks, rag.RebuildOptions{Batch: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +82,7 @@ func TestRebuildRefusesBadVectors(t *testing.T) {
 		"too few": {{1}},
 		"ragged":  {{1, 2}, {1}},
 	} {
-		if _, err := rag.Rebuild(context.Background(), rag.NewMem(), badEmbedder{vecs}, chunks, rag.RebuildOptions{}); err == nil {
+		if _, err := rag.Rebuild(context.Background(), rag.NewMem(), badEmbedder{vecs}, syntheticSources(t), chunks, rag.RebuildOptions{}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
