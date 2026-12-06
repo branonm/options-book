@@ -91,3 +91,68 @@ func TestRAGCommandsOnPostgres(t *testing.T) {
 	run("status")
 	run("check-append-only")
 }
+
+func writeCorpus(t *testing.T, manifest string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/corpus.json", []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A check-in sweep over the synthetic repo's sealed snapshots makes the same
+// reports `ob checkin` printed into the synthetic corpus: the reader runs the
+// command's own code.
+func TestCorpusCheckinsMatchTheCLI(t *testing.T) {
+	ctx := context.Background()
+	dir := writeCorpus(t, `{"checkins":{"sealed":true}}`)
+	l, err := corpusFlags{dir: dir, checkinSource: "files", book: bookFlags{book: "ira-wheel"}}.load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Sources) != 2 || len(l.Skipped) != 0 {
+		t.Fatalf("%d sources, skipped %v", len(l.Sources), l.Skipped)
+	}
+	for _, s := range l.Sources {
+		id := strings.TrimPrefix(s.Name, "checkin:")
+		want, err := os.ReadFile(syntheticCorpusDir + "/checkin-" + id + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(s.Body) != string(want) {
+			t.Errorf("%s differs from the `ob checkin` report in the synthetic corpus", s.Name)
+		}
+		if s.Kind != "checkin" || s.Date != id || len(s.Version) != 64 {
+			t.Errorf("%+v", s)
+		}
+	}
+
+	named := writeCorpus(t, `{"checkins":{"snapshots":["2026-02-06"]}}`)
+	l, err = corpusFlags{dir: named, checkinSource: "files", book: bookFlags{book: "ira-wheel"}}.load(ctx)
+	if err != nil || len(l.Sources) != 1 {
+		t.Errorf("a named snapshot: %v %d", err, len(l.Sources))
+	}
+	missing := writeCorpus(t, `{"checkins":{"snapshots":["2099-01-01"]}}`)
+	if _, err := (corpusFlags{dir: missing, checkinSource: "files", book: bookFlags{book: "ira-wheel"}}).load(ctx); err == nil {
+		t.Error("a named snapshot that is not there was accepted")
+	}
+	if _, err := (corpusFlags{dir: dir, book: bookFlags{book: "ira-wheel"}}).load(ctx); err == nil {
+		t.Error("check-ins with no --checkin-source were accepted")
+	}
+}
+
+func TestCorpusFlagsRefuse(t *testing.T) {
+	ctx := context.Background()
+	dir := writeCorpus(t, `{"sources":[{"name":"n","origin":"note","path":"PLAN.md","kind":"log"}]}`)
+	for name, f := range map[string]corpusFlags{
+		"neither":          {},
+		"both":             {dir: dir, bucket: "b"},
+		"note, no bucket":  {dir: dir},
+		"no manifest here": {dir: t.TempDir()},
+	} {
+		if _, err := f.load(ctx); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

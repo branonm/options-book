@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -14,13 +15,18 @@ import (
 
 const corpusDir = "../../testdata/synthetic/corpus"
 
-func syntheticChunks(t *testing.T) []rag.Chunk {
+func syntheticSources(t *testing.T) []rag.Source {
 	t.Helper()
 	srcs, err := rag.ReadCorpus(os.DirFS(corpusDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := rag.ChunkCorpus(srcs)
+	return srcs
+}
+
+func syntheticChunks(t *testing.T) []rag.Chunk {
+	t.Helper()
+	cs, err := rag.ChunkCorpus(syntheticSources(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +34,7 @@ func syntheticChunks(t *testing.T) []rag.Chunk {
 }
 
 func TestMemIndex(t *testing.T) {
-	ragtest.Contract(t, func(*testing.T) rag.Index { return rag.NewMem() }, syntheticChunks(t))
+	ragtest.Contract(t, func(*testing.T) rag.Index { return rag.NewMem() }, syntheticSources(t))
 }
 
 type failingEmbedder struct{ after, calls int }
@@ -45,15 +51,16 @@ func (f *failingEmbedder) Embed(_ context.Context, _ embed.Task, texts []string)
 // A failed run keeps what it finished, and the next run does only the rest.
 func TestRebuildResumes(t *testing.T) {
 	ctx := context.Background()
+	srcs := syntheticSources(t)
 	chunks := syntheticChunks(t)
 	idx := rag.NewMem()
 	flaky := &failingEmbedder{after: 2}
-	rep, err := rag.Rebuild(ctx, idx, flaky, chunks, rag.RebuildOptions{Batch: 4})
+	rep, err := rag.Rebuild(ctx, idx, flaky, srcs, chunks, rag.RebuildOptions{Batch: 4})
 	if err == nil || rep.Embedded != 8 {
 		t.Fatalf("want an error after 8 embeddings, got %d, %v", rep.Embedded, err)
 	}
 	flaky.after = 1 << 30
-	rep, err = rag.Rebuild(ctx, idx, flaky, chunks, rag.RebuildOptions{Batch: 4})
+	rep, err = rag.Rebuild(ctx, idx, flaky, srcs, chunks, rag.RebuildOptions{Batch: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +82,7 @@ func TestRebuildRefusesBadVectors(t *testing.T) {
 		"too few": {{1}},
 		"ragged":  {{1, 2}, {1}},
 	} {
-		if _, err := rag.Rebuild(context.Background(), rag.NewMem(), badEmbedder{vecs}, chunks, rag.RebuildOptions{}); err == nil {
+		if _, err := rag.Rebuild(context.Background(), rag.NewMem(), badEmbedder{vecs}, syntheticSources(t), chunks, rag.RebuildOptions{}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -116,5 +123,83 @@ func TestReadCorpus(t *testing.T) {
 		if _, err := rag.ReadCorpus(files); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+type fakeCheckins struct {
+	asked   []string
+	sources []rag.Source
+	skipped []string
+}
+
+func (f *fakeCheckins) Checkins(_ context.Context, snapshots []string) ([]rag.Source, []string, error) {
+	f.asked = snapshots
+	return f.sources, f.skipped, nil
+}
+
+type fakeNotes map[string]string
+
+func (f fakeNotes) ReadNote(_ context.Context, name string) ([]byte, string, error) {
+	b, ok := f[name]
+	if !ok {
+		return nil, "", errors.New("no such note")
+	}
+	return []byte(b), "77", nil
+}
+
+func TestLoadOrigins(t *testing.T) {
+	ctx := context.Background()
+	files := rag.FSFiles(fstest.MapFS{"a.md": {Data: []byte("# A\n")}})
+	ck := rag.CheckinSource("2026-02-06", []byte("# Check-in as of 2026-02-06\n\n0 defects\n"))
+	fc := &fakeCheckins{sources: []rag.Source{ck}, skipped: []string{"2026-11-26: file does not exist"}}
+	o := rag.Origins{Files: files, Notes: fakeNotes{"PLAN.md": "- 2026-12-06 x\n"}, Checkins: fc}
+
+	l, err := rag.Load(ctx, []byte(`{"sources":[
+		{"name":"a","path":"a.md","kind":"doc"},
+		{"name":"PLAN.md","origin":"note","path":"PLAN.md","kind":"log"}],
+		"checkins":{"sealed":true}}`), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range l.Sources {
+		names = append(names, s.Name)
+	}
+	if got := strings.Join(names, ","); got != "PLAN.md,a,checkin:2026-02-06" {
+		t.Errorf("sources %s", got)
+	}
+	if fc.asked != nil || len(l.Skipped) != 1 {
+		t.Errorf("sealed sweep asked %v, skipped %v", fc.asked, l.Skipped)
+	}
+	for _, s := range l.Sources {
+		if s.Name == "PLAN.md" && s.Version != "77" {
+			t.Errorf("a note's version is its own: %q", s.Version)
+		}
+	}
+
+	if _, err := rag.Load(ctx, []byte(`{"checkins":{"snapshots":["2026-02-06"]}}`), o); err != nil || len(fc.asked) != 1 {
+		t.Errorf("named snapshots: %v %v", err, fc.asked)
+	}
+	for name, m := range map[string]string{
+		"note, no notes":            `{"sources":[{"name":"n","origin":"note","path":"x","kind":"doc"}]}`,
+		"version beside generation": `{"sources":[{"name":"n","origin":"note","path":"PLAN.md","kind":"doc","version":"v"}]}`,
+		"unknown origin":            `{"sources":[{"name":"n","origin":"web","path":"x","kind":"doc"}]}`,
+		"sealed and a list":         `{"checkins":{"sealed":true,"snapshots":["x"]}}`,
+		"neither":                   `{"checkins":{}}`,
+		"duplicate with a checkin":  `{"sources":[{"name":"checkin:2026-02-06","path":"a.md","kind":"doc"}],"checkins":{"sealed":true}}`,
+	} {
+		oo := o
+		if name == "note, no notes" {
+			oo.Notes = nil
+		}
+		if _, err := rag.Load(ctx, []byte(m), oo); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := rag.Load(ctx, []byte(`{"checkins":{"sealed":true}}`), rag.Origins{Files: files}); err == nil {
+		t.Error("check-ins with no store were accepted")
+	}
+	if _, err := rag.Load(ctx, []byte(`{"sources":[{"name":"a","path":"a.md","kind":"doc"}]}`), rag.Origins{}); err == nil {
+		t.Error("no file reader was accepted")
 	}
 }

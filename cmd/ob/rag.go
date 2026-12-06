@@ -9,7 +9,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"os"
 	"sort"
 
 	"github.com/branonm/options-book/internal/embed"
@@ -26,7 +25,12 @@ func runRAG(args []string) error {
 	postgres := fset.String("postgres", "", "a PostgreSQL store, as a DSN (it may carry a password; it is never printed)")
 	cloudsql := fset.String("cloudsql", "", "a Cloud SQL store, PROJECT:REGION:INSTANCE/DATABASE/IAM_USER")
 	serverRole := fset.String("server-role", "", "migrate: the database role to grant SELECT on the index tables, and nothing else")
-	corpus := fset.String("corpus", "", "rebuild: the corpus directory (holds corpus.json)")
+	corpus := fset.String("corpus", "", "rebuild: a corpus directory (holds corpus.json)")
+	corpusBucket := fset.String("corpus-bucket", "", "rebuild: the private config bucket, whose corpus/ prefix holds corpus.json and the documents; each version is the object generation")
+	notesBucket := fset.String("notes-bucket", "", "rebuild: the notes bucket, for manifest sources with origin note; each version is the note generation")
+	checkinSource := fset.String("checkin-source", "", "rebuild: where check-in reports are made from, files | postgres=DSN | cloudsql=INSTANCE/DATABASE/USER (read-only); uses --book and its config flags")
+	var book bookFlags
+	book.register(fset)
 	embedder := fset.String("embedder", "", "rebuild: fake (offline, for development) or vertex (billed)")
 	model := fset.String("model", "", "rebuild --embedder vertex: the Vertex publisher model id (no default: the owner picks it)")
 	dims := fset.Int("dims", 0, "rebuild: the vector length (vertex: outputDimensionality, 0 for the model's own; fake: default 64)")
@@ -58,21 +62,26 @@ func runRAG(args []string) error {
 
 	// Everything that can be refused is refused before the store is opened.
 	var emb embed.Embedder
+	var sources []rag.Source
 	var chunks []rag.Chunk
+	var skipped []string
 	if sub == "rebuild" {
 		var err error
 		if emb, err = newEmbedder(*embedder, *model, *dims, *project, *location, *maxBatch, *noTask, *spend, *dry); err != nil {
 			return err
 		}
-		if *corpus == "" {
-			return fmt.Errorf("ob rag rebuild: --corpus DIR is required")
-		}
-		srcs, err := rag.ReadCorpus(os.DirFS(*corpus))
+		loaded, err := corpusFlags{dir: *corpus, bucket: *corpusBucket, notesBucket: *notesBucket, checkinSource: *checkinSource, book: book}.load(context.Background())
 		if err != nil {
 			return err
 		}
-		if chunks, err = rag.ChunkCorpus(srcs); err != nil {
+		if chunks, err = rag.ChunkCorpus(loaded.Sources); err != nil {
 			return err
+		}
+		skipped = loaded.Skipped
+		sources = loaded.Sources
+		fmt.Printf("Corpus: %d sources, %d chunks.\n", len(loaded.Sources), len(chunks))
+		for _, s := range skipped {
+			fmt.Printf("  check-in skipped: %s\n", s)
 		}
 	}
 
@@ -92,15 +101,15 @@ func runRAG(args []string) error {
 		if err := pg.MigrateRAG(ctx, *serverRole); err != nil {
 			return err
 		}
-		fmt.Printf("Migrated %s: the pgvector extension, the chunk and embedding tables, and the triggers that refuse UPDATE, DELETE and TRUNCATE.\n", label)
+		fmt.Printf("Migrated %s: the pgvector extension, the chunk, embedding and source_body tables, and the triggers that refuse UPDATE, DELETE and TRUNCATE.\n", label)
 		if *serverRole != "" {
-			fmt.Printf("Granted %s SELECT on both tables, and nothing else.\n", *serverRole)
+			fmt.Printf("Granted %s SELECT on the three tables, and nothing else.\n", *serverRole)
 		}
 	case "check-append-only":
 		if err := pg.CheckAppendOnlyRAG(ctx); err != nil {
 			return err
 		}
-		fmt.Printf("%s refuses UPDATE, DELETE and TRUNCATE on chunk and embedding for the connected user (each was tried in a transaction that was rolled back).\n", label)
+		fmt.Printf("%s refuses UPDATE, DELETE and TRUNCATE on chunk, embedding and source_body for the connected user (each was tried in a transaction that was rolled back).\n", label)
 	case "status":
 		shas, err := pg.ChunkSHAs(ctx)
 		if err != nil {
@@ -120,16 +129,16 @@ func runRAG(args []string) error {
 			fmt.Printf("  %d embeddings under %s\n", counts[m], m)
 		}
 	case "rebuild":
-		rep, err := rag.Rebuild(ctx, pg, emb, chunks, rag.RebuildOptions{Batch: *batch, DryRun: *dry})
+		rep, err := rag.Rebuild(ctx, pg, emb, sources, chunks, rag.RebuildOptions{Batch: *batch, DryRun: *dry})
 		if err != nil {
 			return fmt.Errorf("rebuild stopped (what was embedded is kept; run it again to resume): %w", err)
 		}
 		if *dry {
-			fmt.Printf("Dry run on %s: nothing stored, nothing sent. %d chunks in the corpus; %d are not in the index; %d have no embedding under %s (%d characters would be sent).\n",
-				label, rep.Chunks, rep.ChunksAdded, rep.ToEmbed, emb.Model(), rep.CharsToEmbed)
+			fmt.Printf("Dry run on %s: nothing stored, nothing sent. %d sources (%d new to the index) and %d chunks (%d new); %d chunks have no embedding under %s (%d characters would be sent).\n",
+				label, rep.Sources, rep.SourcesAdded, rep.Chunks, rep.ChunksAdded, rep.ToEmbed, emb.Model(), rep.CharsToEmbed)
 			return nil
 		}
-		fmt.Printf("Rebuilt %s: %d chunks in the corpus, %d added; %d embedded under %s", label, rep.Chunks, rep.ChunksAdded, rep.Embedded, emb.Model())
+		fmt.Printf("Rebuilt %s: %d sources (%d stored), %d chunks (%d added); %d embedded under %s", label, rep.Sources, rep.SourcesAdded, rep.Chunks, rep.ChunksAdded, rep.Embedded, emb.Model())
 		if rep.Dims > 0 {
 			fmt.Printf(" (%d dimensions, %d characters sent)", rep.Dims, rep.CharsToEmbed)
 		}

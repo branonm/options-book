@@ -83,7 +83,7 @@ regenerates the whole tree.
 | `ob reconcile` | the ledger against the broker's own realized option P&L |
 | `ob db` | import, export, verify, migrate and check a store (Cloud SQL, or a local PostgreSQL) |
 | `ob cred` | manage the broker credentials the server uses |
-| `ob rag` | the retrieval index (item 7b): `migrate` (pgvector, chunk and embedding tables; run by the owner), `rebuild` (chunk a corpus directory and embed what is missing; `--embedder fake` offline, `vertex` billed and refused without `--spend`, with `--dry-run` first), `status`, `check-append-only` |
+| `ob rag` | the retrieval index (item 7b): `migrate` (pgvector, the chunk, embedding and source_body tables; run by the owner), `rebuild` (read a corpus, chunk it and embed what is missing: `--corpus DIR`, or `--corpus-bucket` for the config bucket's `corpus/` prefix with `--notes-bucket` for notes and `--checkin-source` for check-in reports; `--embedder fake` offline, `vertex` billed and refused without `--spend`, with `--dry-run` first), `status`, `check-append-only` |
 | `ob eval run` / `report` | the eval harness (item 7d): a model works a case with the server's read-only tools, graded by code; pass rates from stored run records |
 
 The server also offers **`recommend`** (no CLI twin: it pulls a live chain). Given a symbol, it pulls

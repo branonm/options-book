@@ -15,13 +15,18 @@ import (
 
 const syntheticCorpus = "../../testdata/synthetic/corpus"
 
-func corpusChunks(t *testing.T) []rag.Chunk {
+func corpusSources(t *testing.T) []rag.Source {
 	t.Helper()
 	srcs, err := rag.ReadCorpus(os.DirFS(syntheticCorpus))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := rag.ChunkCorpus(srcs)
+	return srcs
+}
+
+func corpusChunks(t *testing.T) []rag.Chunk {
+	t.Helper()
+	cs, err := rag.ChunkCorpus(corpusSources(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,15 +53,19 @@ func scratchRAG(t *testing.T) *Postgres {
 	return p
 }
 
+func rebuildFake(ctx context.Context, p *Postgres, srcs []rag.Source, chunks []rag.Chunk) (rag.RebuildReport, error) {
+	return rag.Rebuild(ctx, p, embed.Fake{Dims: 8}, srcs, chunks, rag.RebuildOptions{})
+}
+
 func TestPostgresIndexContract(t *testing.T) {
-	ragtest.Contract(t, func(t *testing.T) rag.Index { return scratchRAG(t) }, corpusChunks(t))
+	ragtest.Contract(t, func(t *testing.T) rag.Index { return scratchRAG(t) }, corpusSources(t))
 }
 
 func TestMigrateRAGIsRepeatable(t *testing.T) {
 	p := scratchRAG(t)
 	ctx := context.Background()
-	chunks := corpusChunks(t)
-	if _, err := p.AddChunks(ctx, chunks); err != nil {
+	srcs, chunks := corpusSources(t), corpusChunks(t)
+	if _, err := rebuildFake(ctx, p, srcs, chunks); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.MigrateRAG(ctx, ""); err != nil {
@@ -64,6 +73,23 @@ func TestMigrateRAGIsRepeatable(t *testing.T) {
 	}
 	if shas, _ := p.ChunkSHAs(ctx); len(shas) != len(chunks) {
 		t.Errorf("a second migrate changed the chunks: %d", len(shas))
+	}
+}
+
+// A database migrated before source_body existed gets the table and the foreign key from the next migrate. A
+// created-before database cannot be recreated here (the tables are create-only), so the constraint is
+// dropped from an empty scratch schema, and the migrate must put it back.
+func TestMigrateRAGAddsTheChunkSourceKey(t *testing.T) {
+	p := scratchRAG(t)
+	ctx := context.Background()
+	if _, err := p.pool.Exec(ctx, `ALTER TABLE chunk DROP CONSTRAINT chunk_source_fk`); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.MigrateRAG(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.AddChunks(ctx, corpusChunks(t)[:1]); err == nil {
+		t.Error("a chunk with no stored source was accepted after the migrate")
 	}
 }
 
@@ -75,8 +101,8 @@ func TestRAGTablesAreAppendOnly(t *testing.T) {
 	if err := p.CheckAppendOnlyRAG(ctx); err != nil {
 		t.Fatalf("empty tables: %v", err)
 	}
-	chunks := corpusChunks(t)
-	if _, err := rebuildFake(ctx, p, chunks); err != nil {
+	srcs, chunks := corpusSources(t), corpusChunks(t)
+	if _, err := rebuildFake(ctx, p, srcs, chunks); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.CheckAppendOnlyRAG(ctx); err != nil {
@@ -89,14 +115,23 @@ func TestRAGTablesAreAppendOnly(t *testing.T) {
 		`UPDATE embedding SET model = 'x'`,
 		`DELETE FROM embedding`,
 		`TRUNCATE embedding`,
-		`TRUNCATE embedding, chunk CASCADE`,
+		`UPDATE source_body SET body = 'x'`,
+		`DELETE FROM source_body`,
+		`TRUNCATE source_body`,
+		`TRUNCATE embedding, chunk, source_body CASCADE`,
 	} {
-		if _, err := p.pool.Exec(ctx, stmt); err == nil || !(strings.Contains(err.Error(), "append-only") || strings.Contains(err.Error(), "foreign key")) { // chunk is also refused by its foreign key
+		// chunk and source_body are also refused by their foreign keys
+		if _, err := p.pool.Exec(ctx, stmt); err == nil || !(strings.Contains(err.Error(), "append-only") || strings.Contains(err.Error(), "foreign key")) {
 			t.Errorf("%s: %v", stmt, err)
 		}
 	}
 	if shas, _ := p.ChunkSHAs(ctx); len(shas) != len(chunks) {
 		t.Errorf("%d chunks left of %d", len(shas), len(chunks))
+	}
+	for _, s := range srcs {
+		if _, err := p.Original(ctx, s.Name, s.Version); err != nil {
+			t.Errorf("source %s is gone: %v", s.Name, err)
+		}
 	}
 }
 
@@ -126,7 +161,7 @@ func TestRAGServerRoleReadsOnly(t *testing.T) {
 	if err := p.MigrateRAG(ctx, role); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rebuildFake(ctx, p, corpusChunks(t)); err != nil {
+	if _, err := rebuildFake(ctx, p, corpusSources(t), corpusChunks(t)); err != nil {
 		t.Fatal(err)
 	}
 	as := func(stmt string) error {
@@ -141,22 +176,22 @@ func TestRAGServerRoleReadsOnly(t *testing.T) {
 		_, err = tx.Exec(ctx, stmt)
 		return err
 	}
-	if err := as(`SELECT count(*) FROM chunk`); err != nil {
-		t.Errorf("select chunk: %v", err)
-	}
-	if err := as(`SELECT count(*) FROM embedding`); err != nil {
-		t.Errorf("select embedding: %v", err)
+	for _, table := range []string{"chunk", "embedding", "source_body"} {
+		if err := as(`SELECT count(*) FROM ` + table); err != nil {
+			t.Errorf("select %s: %v", table, err)
+		}
+		for _, stmt := range []string{`UPDATE ` + table + ` SET created_at = now()`, `DELETE FROM ` + table, `TRUNCATE ` + table} {
+			if err := as(stmt); err == nil || !strings.Contains(err.Error(), "permission denied") {
+				t.Errorf("the server role ran %q: %v", stmt, err)
+			}
+		}
 	}
 	for _, stmt := range []string{
+		`INSERT INTO source_body (source, version, kind, sha256, body)
+		 VALUES ('s', 'v', 'doc', encode(sha256(convert_to('x', 'UTF8')), 'hex'), 'x')`,
 		`INSERT INTO chunk (sha256, source, kind, version, start_byte, end_byte, start_line, end_line, body)
 		 VALUES (repeat('a', 64), 's', 'doc', 'v', 0, 1, 1, 1, 'x')`,
-		`UPDATE chunk SET heading = 'x'`,
-		`DELETE FROM chunk`,
-		`TRUNCATE chunk`,
 		`INSERT INTO embedding (chunk_sha256, model, dims, vec) SELECT sha256, 'm', 1, '[1]' FROM chunk LIMIT 1`,
-		`UPDATE embedding SET dims = dims`,
-		`DELETE FROM embedding`,
-		`TRUNCATE embedding`,
 		`SELECT count(*) FROM doc`, // the store's own table is not granted either
 	} {
 		if err := as(stmt); err == nil || !strings.Contains(err.Error(), "permission denied") {
@@ -165,14 +200,24 @@ func TestRAGServerRoleReadsOnly(t *testing.T) {
 	}
 }
 
-func TestEmbeddingTableChecks(t *testing.T) {
+func TestIndexTableChecks(t *testing.T) {
 	p := scratchRAG(t)
 	ctx := context.Background()
-	chunks := corpusChunks(t)
-	if _, err := p.AddChunks(ctx, chunks[:1]); err != nil {
+	srcs, chunks := corpusSources(t), corpusChunks(t)
+	if _, err := p.AddSources(ctx, srcs[:1]); err != nil {
 		t.Fatal(err)
 	}
-	sha := chunks[0].SHA
+	var first rag.Chunk
+	for _, c := range chunks {
+		if c.Source == srcs[0].Name {
+			first = c
+			break
+		}
+	}
+	if _, err := p.AddChunks(ctx, []rag.Chunk{first}); err != nil {
+		t.Fatal(err)
+	}
+	sha := first.SHA
 	if _, err := p.pool.Exec(ctx, `INSERT INTO embedding (chunk_sha256, model, dims, vec) VALUES ($1, 'm', 3, '[1,2]')`, sha); err == nil {
 		t.Error("a vector that disagrees with its dims was stored")
 	}
@@ -182,13 +227,42 @@ func TestEmbeddingTableChecks(t *testing.T) {
 	if _, err := p.AddChunks(ctx, []rag.Chunk{{SHA: strings.Repeat("0", 64), Source: "s", Kind: "doc", Version: "v", End: 1, StartLine: 1, EndLine: 1, Text: "x"}}); err == nil {
 		t.Error("a chunk whose sha256 is not its content was stored")
 	}
+	// the database itself checks that source_body.sha256 is the body's sha256
+	if _, err := p.pool.Exec(ctx, `INSERT INTO source_body (source, version, kind, sha256, body) VALUES ('x', 'v', 'doc', repeat('a', 64), 'text')`); err == nil {
+		t.Error("a source body whose sha256 is not its content was stored")
+	}
+	if _, err := p.pool.Exec(ctx, `INSERT INTO source_body (source, version, kind, sha256, body)
+		VALUES ('x', 'v', 'doc', encode(sha256(convert_to('text', 'UTF8')), 'hex'), 'text')`); err != nil {
+		t.Errorf("a source body with the right sha256: %v", err)
+	}
+}
+
+// A source's text comes back byte for byte, whatever bytes it holds.
+func TestSourceBodyRoundTrip(t *testing.T) {
+	p := scratchRAG(t)
+	ctx := context.Background()
+	body := []byte("# T\r\n\r\nline with \"quotes\", a backslash \\ and é — and a tab\t\r\n")
+	s := rag.NewSource("odd.md", rag.KindDoc, "2026-02-02", body)
+	if n, err := p.AddSources(ctx, []rag.Source{s}); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	got, err := p.Original(ctx, s.Name, s.Version)
+	if err != nil || string(got) != string(body) {
+		t.Errorf("got %q (%v)", got, err)
+	}
+	if n, err := p.AddSources(ctx, []rag.Source{s}); err != nil || n != 0 {
+		t.Errorf("adding the same version again: %d %v", n, err)
+	}
 }
 
 // A vector comes back as the float32s that went in.
 func TestVectorRoundTrip(t *testing.T) {
 	p := scratchRAG(t)
 	ctx := context.Background()
-	chunks := corpusChunks(t)
+	srcs, chunks := corpusSources(t), corpusChunks(t)
+	if _, err := p.AddSources(ctx, srcs); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := p.AddChunks(ctx, chunks[:1]); err != nil {
 		t.Fatal(err)
 	}
@@ -215,8 +289,4 @@ func TestVectorLiteral(t *testing.T) {
 	if _, err := vectorLiteral(nil); err == nil {
 		t.Error("empty vector accepted")
 	}
-}
-
-func rebuildFake(ctx context.Context, p *Postgres, chunks []rag.Chunk) (rag.RebuildReport, error) {
-	return rag.Rebuild(ctx, p, embed.Fake{Dims: 8}, chunks, rag.RebuildOptions{})
 }

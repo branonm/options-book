@@ -1,17 +1,14 @@
 package rag
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"sync"
 
 	"github.com/branonm/options-book/internal/embed"
 )
-
-func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
 
 // Embedding is one chunk's vector under one model.
 type Embedding struct {
@@ -24,9 +21,18 @@ type Embedding struct {
 // of model adds rows beside the old ones. Store holds the PostgreSQL one; Mem
 // is its twin for tests.
 type Index interface {
+	// AddSources stores the whole text of each source version that is not there
+	// yet and says how many it added. It comes before AddChunks: a chunk's
+	// source copy must be stored, so a citation can always be checked against
+	// the full original.
+	AddSources(ctx context.Context, sources []Source) (added int, err error)
+	// Original returns the text stored for a source version.
+	Original(ctx context.Context, source, version string) ([]byte, error)
+	// Chunk returns a stored chunk by its sha256.
+	Chunk(ctx context.Context, sha string) (Chunk, error)
 	// AddChunks stores the chunks that are not there yet and says how many it
 	// added. A chunk's sha256 is its whole content, so an existing one is
-	// already the same chunk.
+	// already the same chunk. Each chunk's source version must be stored.
 	AddChunks(ctx context.Context, chunks []Chunk) (added int, err error)
 	// Embedded returns which of shas already have an embedding under model.
 	Embedded(ctx context.Context, model string, shas []string) (map[string]bool, error)
@@ -50,6 +56,8 @@ type RebuildOptions struct {
 
 // RebuildReport says what a Rebuild did (or, on a dry run, would do).
 type RebuildReport struct {
+	Sources      int // source versions in the corpus
+	SourcesAdded int // source versions whose text was not in the index
 	Chunks       int // chunks in the corpus
 	ChunksAdded  int // chunks that were not in the index
 	ToEmbed      int // chunks with no embedding under the model
@@ -58,11 +66,14 @@ type RebuildReport struct {
 	Dims         int // vector length, 0 if nothing was embedded
 }
 
-// Rebuild chunks nothing itself: it makes the index hold exactly these chunks
+// Rebuild chunks nothing itself: it makes the index hold the text of these sources, exactly these chunks
 // and an embedding of each under emb's model. It is repeatable: a second run
 // over the same chunks adds nothing, and the chunk set is the same.
-func Rebuild(ctx context.Context, idx Index, emb embed.Embedder, chunks []Chunk, opt RebuildOptions) (RebuildReport, error) {
-	rep := RebuildReport{Chunks: len(chunks)}
+func Rebuild(ctx context.Context, idx Index, emb embed.Embedder, sources []Source, chunks []Chunk, opt RebuildOptions) (RebuildReport, error) {
+	rep := RebuildReport{Sources: len(sources), Chunks: len(chunks)}
+	if err := checkChunkSources(sources, chunks); err != nil {
+		return rep, err
+	}
 	if opt.Batch <= 0 {
 		opt.Batch = 16
 	}
@@ -96,7 +107,17 @@ func Rebuild(ctx context.Context, idx Index, emb embed.Embedder, chunks []Chunk,
 				rep.ChunksAdded++
 			}
 		}
+		for _, s := range sources {
+			if _, err := idx.Original(ctx, s.Name, s.Version); errors.Is(err, ErrNotFound) {
+				rep.SourcesAdded++
+			} else if err != nil {
+				return rep, err
+			}
+		}
 		return rep, nil
+	}
+	if rep.SourcesAdded, err = idx.AddSources(ctx, sources); err != nil {
+		return rep, err
 	}
 	if rep.ChunksAdded, err = idx.AddChunks(ctx, chunks); err != nil {
 		return rep, err
@@ -133,13 +154,52 @@ func Rebuild(ctx context.Context, idx Index, emb embed.Embedder, chunks []Chunk,
 
 // Mem is an Index in memory.
 type Mem struct {
-	mu     sync.Mutex
-	chunks map[string]Chunk
-	emb    map[string]map[string][]float32 // model → sha → vector
+	mu      sync.Mutex
+	chunks  map[string]Chunk
+	sources map[[2]string][]byte            // (source, version) → the whole text
+	emb     map[string]map[string][]float32 // model → sha → vector
 }
 
 func NewMem() *Mem {
-	return &Mem{chunks: map[string]Chunk{}, emb: map[string]map[string][]float32{}}
+	return &Mem{chunks: map[string]Chunk{}, sources: map[[2]string][]byte{}, emb: map[string]map[string][]float32{}}
+}
+
+func (m *Mem) AddSources(_ context.Context, sources []Source) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, s := range sources {
+		k := [2]string{s.Name, s.Version}
+		if _, ok := m.sources[k]; ok {
+			continue
+		}
+		if s.Name == "" || s.Version == "" {
+			return n, errors.New("a source needs a name and a version")
+		}
+		m.sources[k] = append([]byte(nil), s.Body...)
+		n++
+	}
+	return n, nil
+}
+
+func (m *Mem) Original(_ context.Context, source, version string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.sources[[2]string{source, version}]
+	if !ok {
+		return nil, fmt.Errorf("%s version %s: %w", source, version, ErrNotFound)
+	}
+	return append([]byte(nil), b...), nil
+}
+
+func (m *Mem) Chunk(_ context.Context, sha string) (Chunk, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.chunks[sha]
+	if !ok {
+		return Chunk{}, fmt.Errorf("chunk %s: %w", sha, ErrNotFound)
+	}
+	return c, nil
 }
 
 func (m *Mem) AddChunks(_ context.Context, chunks []Chunk) (int, error) {
@@ -149,6 +209,9 @@ func (m *Mem) AddChunks(_ context.Context, chunks []Chunk) (int, error) {
 	for _, c := range chunks {
 		if c.Hash() != c.SHA {
 			return n, fmt.Errorf("chunk %s: its sha256 is not its content", c.SHA)
+		}
+		if _, ok := m.sources[[2]string{c.Source, c.Version}]; !ok {
+			return n, fmt.Errorf("chunk %s: its source %s version %s is not stored", c.SHA, c.Source, c.Version)
 		}
 		if _, ok := m.chunks[c.SHA]; !ok {
 			m.chunks[c.SHA] = c
@@ -209,3 +272,43 @@ func (m *Mem) EmbeddingCounts(context.Context) (map[string]int, error) {
 	}
 	return out, nil
 }
+
+// ErrNotFound means the index holds no such source version or chunk.
+var ErrNotFound = errors.New("not in the index")
+
+// checkChunkSources refuses chunks whose source version is not among sources, or
+// two sources that share a name and a version.
+func checkChunkSources(sources []Source, chunks []Chunk) error {
+	have := map[[2]string]bool{}
+	for _, s := range sources {
+		k := [2]string{s.Name, s.Version}
+		if have[k] {
+			return fmt.Errorf("source %s version %s is given twice", s.Name, s.Version)
+		}
+		have[k] = true
+	}
+	for _, c := range chunks {
+		if !have[[2]string{c.Source, c.Version}] {
+			return fmt.Errorf("chunk %s is of %s version %s, which is not among the sources", c.SHA, c.Source, c.Version)
+		}
+	}
+	return nil
+}
+
+// VerifyCitation checks a cited chunk against the stored original of its source:
+// the chunk exists, its text is exactly its span of that original, its lines are
+// the span's lines and its sha256 is its content (Chunk.Check). It is what the
+// citation-fidelity grader asks of every passage a session quotes.
+func VerifyCitation(ctx context.Context, idx Index, sha string) error {
+	c, err := idx.Chunk(ctx, sha)
+	if err != nil {
+		return err
+	}
+	body, err := idx.Original(ctx, c.Source, c.Version)
+	if err != nil {
+		return fmt.Errorf("chunk %s: the original of %s version %s: %w", sha, c.Source, c.Version, err)
+	}
+	return c.Check(body)
+}
+
+var _ Index = (*Mem)(nil)
