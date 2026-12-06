@@ -26,7 +26,7 @@ resource "google_project_service" "sqladmin" {
 resource "google_sql_database_instance" "main" {
   name                = "options-book-pg"
   region              = var.region
-  database_version    = "POSTGRES_16"
+  database_version    = "POSTGRES_18"
   deletion_protection = true
 
   settings {
