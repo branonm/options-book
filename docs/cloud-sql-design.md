@@ -89,7 +89,7 @@ mismatch.
 | Availability | Zonal | High availability doubles the price |
 | Storage | 10 GB SSD, automatic increase on | The store is a few MB |
 | Backups | Automated daily, 7 kept; deletion protection on | Point-in-time recovery off to start, since it adds log storage |
-| Version | PostgreSQL 16 | Easy to run locally for tests |
+| Version | PostgreSQL 18 (16 until the 2026-12-06 in-place upgrade) | Easy to run locally for tests |
 | Connection | Public IP with no authorised networks, reached only through the Cloud SQL Go connector (`cloud.google.com/go/cloudsqlconn`) with IAM authentication | No VPC connector to pay for, and nothing can connect without `roles/cloudsql.client` |
 
 Expected bill: **about $10–12 a month.** The $1 budget (`google_billing_budget.guard`) must
@@ -107,7 +107,7 @@ files on every source, the diff and reconcile tests, `TestToolsMatchCLI` and
 
 | Step | Work | Pass condition |
 |---|---|---|
-| 1. Backend | `internal/store/postgres.go` implementing `DB`; the schema, grants and trigger as embedded SQL | The store's unit tests pass against a local PostgreSQL 16 (`POSTGRES_DSN` set): `ErrExists`, `List` order, every value type round-tripping, and `checkDoc` refusing a string with a null character |
+| 1. Backend | `internal/store/postgres.go` implementing `DB`; the schema, grants and trigger as embedded SQL | The store's unit tests pass against a local PostgreSQL (16 when this step was done; 18 now; `POSTGRES_DSN` set): `ErrExists`, `List` order, every value type round-tripping, and `checkDoc` refusing a string with a null character |
 | 2. Every source | `storetest.Sources` adds `postgres` when `POSTGRES_DSN` is set, like `emulator` with `FIRESTORE_EMULATOR_HOST` | Every test that loops over `storetest.Sources` passes on `files`, `memory`, `emulator` and `postgres` |
 | 3. Infrastructure | Terraform: the instance, the IAM database user, `roles/cloudsql.client` for the server's service account, the raised budget | The owner runs `terraform apply`. A test connecting as the server's user shows `UPDATE` and `DELETE` refused |
 | 4. Move the data | `ob db export` from Firestore → `ob db import` into Cloud SQL → `ob db verify` | The Cloud SQL export is **byte-identical** to the Firestore export |
