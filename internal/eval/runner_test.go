@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -270,5 +271,53 @@ func TestThinkingBlocksSurviveTheRoundTrip(t *testing.T) {
 		if !strings.Contains(second, want) {
 			t.Errorf("the replayed assistant message lost %s:\n%s", want, second)
 		}
+	}
+}
+
+// The geography the API reports for a call is kept, so a cost priced for the default
+// geography can be checked against the run record. The request itself never sets one.
+func TestUsageRecordsTheInferenceGeo(t *testing.T) {
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, r.ContentLength)
+		r.Body.Read(b)
+		gotBody = string(b)
+		w.Write([]byte(`{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2,"inference_geo":"global"}}`))
+	}))
+	defer srv.Close()
+	a := &Anthropic{Key: "k", BaseURL: srv.URL, HTTP: srv.Client()}
+	resp, err := a.Complete(context.Background(), Request{Model: "m", MaxTokens: 5, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "q"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Usage.InferenceGeo != "global" {
+		t.Errorf("usage %+v: the reported geography was dropped", resp.Usage)
+	}
+	if strings.Contains(gotBody, "inference_geo") {
+		t.Errorf("the request must leave inference_geo at the default: %s", gotBody)
+	}
+}
+
+func TestUsageAddKeepsTheGeography(t *testing.T) {
+	g := Usage{InputTokens: 1, InferenceGeo: "global"}
+	for _, c := range []struct {
+		name string
+		a, b Usage
+		want string
+	}{
+		{"none reported", Usage{InputTokens: 1}, Usage{InputTokens: 2}, ""},
+		{"first only", g, Usage{InputTokens: 2}, "global"},
+		{"second only", Usage{}, g, "global"},
+		{"same", g, g, "global"},
+		{"different", g, Usage{InferenceGeo: "us"}, MixedGeo},
+		{"mixed stays mixed", Usage{InferenceGeo: MixedGeo}, g, MixedGeo},
+	} {
+		if got := c.a.Add(c.b); got.InferenceGeo != c.want || got.InputTokens != c.a.InputTokens+c.b.InputTokens {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+	}
+	// A record with no geography serialises as before, so stored records read back unchanged.
+	if b, _ := json.Marshal(Usage{InputTokens: 1}); strings.Contains(string(b), "inference_geo") {
+		t.Errorf("an unset geography must be omitted: %s", b)
 	}
 }
