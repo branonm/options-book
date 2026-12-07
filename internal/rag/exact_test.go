@@ -60,3 +60,19 @@ func TestRouteExactPutsATableRowAfterTheHeading(t *testing.T) {
 		t.Error("a row matched a name it does not hold")
 	}
 }
+
+func TestFullTextTFDiscountsLongPassages(t *testing.T) {
+	// The same word twice in a short passage beats it five times in one ten times
+	// the average length.
+	if short, long := FullTextTF(2, 50, 100), FullTextTF(5, 1000, 100); short <= long {
+		t.Errorf("short %.3f <= long %.3f", short, long)
+	}
+	// More occurrences still count for more, with diminishing returns.
+	a, b, c := FullTextTF(1, 100, 100), FullTextTF(2, 100, 100), FullTextTF(4, 100, 100)
+	if !(a < b && b < c && b-a > c-b) {
+		t.Errorf("not increasing and saturating: %.3f %.3f %.3f", a, b, c)
+	}
+	if FullTextTF(1, 100, 0) != 0 {
+		t.Error("no average length should score 0")
+	}
+}

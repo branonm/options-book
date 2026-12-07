@@ -73,15 +73,21 @@ func (m *Mem) FullText(_ context.Context, tokens []string, f Filter, limit int) 
 			}
 		}
 	}
+	var total int
+	for _, d := range docs {
+		total += sumCounts(d.head) + sumCounts(d.body)
+	}
+	avg := float64(total) / math.Max(1, float64(len(docs)))
 	var out []scoredChunk
 	for _, d := range docs {
 		var s float64
+		length := float64(sumCounts(d.head) + sumCounts(d.body))
 		for _, t := range tokens {
 			tf := float64(3*d.head[t] + d.body[t])
 			if tf == 0 {
 				continue
 			}
-			s += math.Log(1+tf) * math.Log(1+float64(len(docs))/float64(df[t]))
+			s += math.Log(1+float64(len(docs))/float64(df[t])) * FullTextTF(tf, length, avg)
 		}
 		if s > 0 {
 			out = append(out, scoredChunk{d.c, s})
@@ -102,4 +108,12 @@ func (m *Mem) Nearest(_ context.Context, model string, vec []float32, f Filter, 
 		out = append(out, scoredChunk{c, cosine(vec, v)})
 	}
 	return bestFirst(out, limit), nil
+}
+
+func sumCounts(m map[string]int) int {
+	n := 0
+	for _, c := range m {
+		n += c
+	}
+	return n
 }

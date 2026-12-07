@@ -346,3 +346,23 @@ func isDigits(s string) bool {
 	}
 	return true
 }
+
+// The full-text term weight is BM25's saturating, length-normalised frequency
+// (Robertson and Zaragoza, with the usual constants, not tuned on any question
+// set): a word repeated in a long passage counts for less than in a short one,
+// so a passage the size of a whole plan table does not outrank a short passage
+// that answers. A heading occurrence counts three times, as before.
+const (
+	FullTextK1 = 1.2
+	FullTextB  = 0.75
+)
+
+// FullTextTF is a word's weight in a passage: tf is its count (a heading word
+// counting 3), length the passage's word count and avg the mean over the
+// passages searched. The index in PostgreSQL computes the same expression.
+func FullTextTF(tf, length, avg float64) float64 {
+	if avg <= 0 {
+		return 0
+	}
+	return tf * (FullTextK1 + 1) / (tf + FullTextK1*(1-FullTextB+FullTextB*length/avg))
+}
