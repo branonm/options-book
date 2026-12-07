@@ -100,3 +100,39 @@ func routeExact(question string, hits []Hit) []Hit {
 	}
 	return append(append(heads, rows...), rest...)
 }
+
+const (
+	// A hybrid result keeps its first guardKeep passages as the fusion ordered
+	// them. Of the rest, a passage that is in the top guardTop of the full-text
+	// or the vector ranking is lifted ahead of the others, so a passage only one
+	// ranking can find (a question worded unlike its passage) is not crowded out
+	// of the first ten by passages both rankings merely like.
+	guardKeep = 5
+	guardTop  = 3
+)
+
+// guardTops reorders hits as described at guardKeep: the first guardKeep stay,
+// then the hits in either ranking's top guardTop in fused order, then the
+// rest in fused order. The prefix of any length up to guardKeep is unchanged,
+// so recall at k <= guardKeep is too.
+func guardTops(hits []Hit, ft, vec []Chunk) []Hit {
+	if len(hits) <= guardKeep {
+		return hits
+	}
+	guard := map[string]bool{}
+	for _, cs := range [][]Chunk{ft, vec} {
+		for i := 0; i < guardTop && i < len(cs); i++ {
+			guard[cs[i].SHA] = true
+		}
+	}
+	out := append([]Hit(nil), hits[:guardKeep]...)
+	var rest []Hit
+	for _, h := range hits[guardKeep:] {
+		if guard[h.SHA] {
+			out = append(out, h)
+		} else {
+			rest = append(rest, h)
+		}
+	}
+	return append(out, rest...)
+}

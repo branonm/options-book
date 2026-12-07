@@ -179,7 +179,7 @@ func Search(ctx context.Context, s Searcher, emb embed.Embedder, question string
 	case Vector:
 		res.Hits = take(rankOnly(vec, false), opt.K)
 	default:
-		res.Hits = take(routeExact(question, fuse(ft, vec)), opt.K)
+		res.Hits = take(guardTops(routeExact(question, fuse(ft, vec)), ft, vec), opt.K)
 	}
 	return res, nil
 }
