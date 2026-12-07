@@ -70,31 +70,37 @@ func (p *Postgres) query(ctx context.Context, sql string, args []any) ([]rag.Chu
 	return out, rows.Err()
 }
 
-// FullText ranks chunks by ts_rank_cd of the question's words against the
-// chunk's heading (weight A) and text (weight B), any word matching. No index:
-// the corpus is hundreds of chunks, and a measured slow query is what would
-// justify one.
+// FullText ranks chunks by the words of the question, weighting each by how rare
+// it is in the corpus (tf-idf; a heading counts three times a body word), any
+// word matching. No index: the corpus is hundreds of chunks, and a measured slow
+// query is what would justify one.
 func (p *Postgres) FullText(ctx context.Context, tokens []string, f rag.Filter, limit int) ([]rag.Chunk, error) {
 	if len(tokens) == 0 {
 		return nil, nil
 	}
-	quoted := make([]string, len(tokens))
-	for i, t := range tokens {
-		if strings.ContainsAny(t, "'\\") { // Tokens are letters and digits only; refuse anything else
-			return nil, fmt.Errorf("full-text token %q", t)
-		}
-		quoted[i] = "'" + t + "'"
-	}
-	args := []any{strings.Join(quoted, " | ")}
-	conds := append([]string{"v @@ q"}, filterSQL(f, &args)...)
+	args := []any{tokens}
+	conds := filterSQL(f, &args)
 	args = append(args, limit)
-	sql := `SELECT ` + chunkColumns + `
-		FROM chunk c,
-		LATERAL (SELECT setweight(to_tsvector('simple', ` + fmt.Sprintf(words, "c.heading") + `), 'A') ||
-		                setweight(to_tsvector('simple', ` + fmt.Sprintf(words, "c.body") + `), 'B') AS v) d(v),
-		LATERAL (SELECT to_tsquery('simple', $1) AS q) e(q)
-		WHERE ` + strings.Join(conds, " AND ") + `
-		ORDER BY ts_rank_cd(v, q) DESC, c.sha256 COLLATE "C"
+	// The same score as rag.Mem: per word, ln(1+tf) * ln(1+N/df), where tf counts a
+	// heading occurrence three times and df and N are over the chunks the filter
+	// leaves. A word in nearly every chunk scores little; a rare one decides.
+	sql := `WITH d AS (
+			SELECT ` + chunkColumns + `,
+				string_to_array(btrim(` + fmt.Sprintf(words, "c.heading") + `), ' ') AS hw,
+				string_to_array(btrim(` + fmt.Sprintf(words, "c.body") + `), ' ') AS bw
+			FROM chunk c WHERE ` + strings.Join(conds, " AND ") + `),
+		n AS (SELECT count(*)::float8 AS n FROM d),
+		t AS (SELECT tok, count(*)::float8 AS df FROM unnest($1::text[]) tok
+			JOIN d ON tok = ANY(d.hw) OR tok = ANY(d.bw) GROUP BY tok)
+		SELECT c.sha256, c.source, c.kind, c.version, c.start_byte, c.end_byte, c.start_line, c.end_line, c.doc_date, c.rule, c.heading, c.body
+		FROM (SELECT d.*, (
+			SELECT sum(ln(1 + 3*q.h + q.b) * ln(1 + n.n / q.df)) FROM (
+				SELECT t.df,
+					(SELECT count(*) FROM unnest(d.hw) x WHERE x = t.tok) AS h,
+					(SELECT count(*) FROM unnest(d.bw) x WHERE x = t.tok) AS b
+				FROM t) q WHERE q.h + q.b > 0) AS score FROM d, n) c
+		WHERE c.score > 0
+		ORDER BY c.score DESC, c.sha256 COLLATE "C"
 		LIMIT $` + strconv.Itoa(len(args))
 	out, err := p.query(ctx, sql, args)
 	if err != nil {
