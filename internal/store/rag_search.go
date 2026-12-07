@@ -81,20 +81,26 @@ func (p *Postgres) FullText(ctx context.Context, tokens []string, f rag.Filter, 
 	args := []any{tokens}
 	conds := filterSQL(f, &args)
 	args = append(args, limit)
-	// The same score as rag.Mem: per word, ln(1+tf) * ln(1+N/df), where tf counts a
-	// heading occurrence three times and df and N are over the chunks the filter
-	// leaves. A word in nearly every chunk scores little; a rare one decides.
-	sql := `WITH d AS (
+	// The same score as rag.Mem: per word, ln(1+N/df) times rag.FullTextTF (BM25's
+	// length-normalised frequency), where tf counts a heading occurrence three
+	// times and df, N and the mean length are over the chunks the filter leaves.
+	// A word in nearly every chunk scores little; a rare one decides; a long
+	// passage does not win on size alone.
+	k1 := strconv.FormatFloat(rag.FullTextK1, 'f', -1, 64)
+	k1p1 := strconv.FormatFloat(rag.FullTextK1+1, 'f', -1, 64)
+	bb := strconv.FormatFloat(rag.FullTextB, 'f', -1, 64)
+	sql := `WITH d0 AS (
 			SELECT ` + chunkColumns + `,
 				string_to_array(btrim(` + fmt.Sprintf(words, "c.heading") + `), ' ') AS hw,
 				string_to_array(btrim(` + fmt.Sprintf(words, "c.body") + `), ' ') AS bw
 			FROM chunk c WHERE ` + strings.Join(conds, " AND ") + `),
-		n AS (SELECT count(*)::float8 AS n FROM d),
+		d AS (SELECT d0.*, (coalesce(array_length(d0.hw, 1), 0) + coalesce(array_length(d0.bw, 1), 0))::float8 AS len FROM d0),
+		n AS (SELECT count(*)::float8 AS n, avg(len)::float8 AS al FROM d),
 		t AS (SELECT tok, count(*)::float8 AS df FROM unnest($1::text[]) tok
 			JOIN d ON tok = ANY(d.hw) OR tok = ANY(d.bw) GROUP BY tok)
 		SELECT c.sha256, c.source, c.kind, c.version, c.start_byte, c.end_byte, c.start_line, c.end_line, c.doc_date, c.rule, c.heading, c.body
 		FROM (SELECT d.*, (
-			SELECT sum(ln(1 + 3*q.h + q.b) * ln(1 + n.n / q.df)) FROM (
+			SELECT sum(ln(1 + n.n / q.df) * ((3*q.h + q.b) * ` + k1p1 + `) / ((3*q.h + q.b) + ` + k1 + ` * (1 - ` + bb + ` + ` + bb + ` * d.len / n.al))) FROM (
 				SELECT t.df,
 					(SELECT count(*) FROM unnest(d.hw) x WHERE x = t.tok) AS h,
 					(SELECT count(*) FROM unnest(d.bw) x WHERE x = t.tok) AS b
