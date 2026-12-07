@@ -102,6 +102,7 @@ func writeCorpus() {
 		sources = append(sources, map[string]string{"name": "checkin:" + id, "path": file, "kind": "checkin"})
 	}
 	writeJSON("corpus/corpus.json", map[string]any{"sources": sources})
+	writeJSON("retrieval/questions.json", syntheticQuestions)
 }
 
 // ---- ids ----

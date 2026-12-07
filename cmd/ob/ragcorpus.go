@@ -179,3 +179,58 @@ func (m *checkinMaker) snapshots() (fs.FS, []string, error) {
 	}
 	return s.FS, s.Snapshots, nil
 }
+
+// runQuestions reads a retrieval question set and a corpus, chunks the corpus the
+// way a rebuild would, and says which expected passages match a chunk: a heading
+// that does not is found before a question is scored and before anything is
+// embedded. It needs no store and sends nothing.
+func runQuestions(ctx context.Context, cf corpusFlags, file, bucket, object string) error {
+	var raw []byte
+	switch {
+	case (file == "") == (bucket == ""):
+		return errors.New("ob rag questions: give exactly one of --questions FILE or --questions-bucket NAME")
+	case file != "":
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		raw = b
+	default:
+		c, err := storageClient(ctx)
+		if err != nil {
+			return fmt.Errorf("questions bucket: Application Default Credentials: %w", err)
+		}
+		b, _, err := (&ragsrc.Bucket{Name: bucket, Client: c}).ReadObject(ctx, object)
+		if err != nil {
+			return err
+		}
+		raw = b
+	}
+	qs, err := rag.ParseQuestions(raw)
+	if err != nil {
+		return err
+	}
+	loaded, err := cf.load(ctx)
+	if err != nil {
+		return err
+	}
+	chunks, err := rag.ChunkCorpus(loaded.Sources)
+	if err != nil {
+		return err
+	}
+	bad := 0
+	for _, r := range rag.ResolveQuestions(qs, chunks) {
+		if len(r.Problems) == 0 {
+			continue
+		}
+		bad++
+		for _, p := range r.Problems {
+			fmt.Printf("  %s: %s\n", r.Question, p)
+		}
+	}
+	fmt.Printf("%d questions, %d chunks in the corpus: %d questions resolve, %d have a problem.\n", len(qs.Questions), len(chunks), len(qs.Questions)-bad, bad)
+	if bad > 0 {
+		return fmt.Errorf("%d questions name a passage that does not match exactly one heading", bad)
+	}
+	return nil
+}

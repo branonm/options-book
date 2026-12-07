@@ -156,3 +156,25 @@ func TestCorpusFlagsRefuse(t *testing.T) {
 		}
 	}
 }
+
+func TestRAGQuestionsOnTheSyntheticCorpus(t *testing.T) {
+	// no store: the subcommand reads a question set and a corpus and nothing else
+	if err := runRAG([]string{"questions", "--questions", "retrieval/questions.json", "--corpus", syntheticCorpusDir}); err != nil {
+		t.Fatal(err)
+	}
+	bad := t.TempDir() + "/q.json"
+	if err := os.WriteFile(bad, []byte(`{"questions":[{"id":"x","question":"q","tests":"exact","must_return":[{"source":"rulebook.md","heading":"Rule 99 — none"}]}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runRAG([]string{"questions", "--questions", bad, "--corpus", syntheticCorpusDir}); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Errorf("a question naming a missing heading: %v", err)
+	}
+	for name, args := range map[string][]string{
+		"no set":    {"questions", "--corpus", syntheticCorpusDir},
+		"no corpus": {"questions", "--questions", "retrieval/questions.json"},
+	} {
+		if err := runRAG(args); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

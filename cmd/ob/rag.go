@@ -29,6 +29,9 @@ func runRAG(args []string) error {
 	corpusBucket := fset.String("corpus-bucket", "", "rebuild: the private config bucket, whose corpus/ prefix holds corpus.json and the documents; each version is the object generation")
 	notesBucket := fset.String("notes-bucket", "", "rebuild: the notes bucket, for manifest sources with origin note; each version is the note generation")
 	checkinSource := fset.String("checkin-source", "", "rebuild: where check-in reports are made from, files | postgres=DSN | cloudsql=INSTANCE/DATABASE/USER (read-only); uses --book and its config flags")
+	questions := fset.String("questions", "", "questions: a retrieval question set (JSON file)")
+	questionsBucket := fset.String("questions-bucket", "", "questions: read the set from this bucket instead, at --questions-object")
+	questionsObject := fset.String("questions-object", "evals/retrieval-questions.json", "questions: the object name in --questions-bucket")
 	var book bookFlags
 	book.register(fset)
 	embedder := fset.String("embedder", "", "rebuild: fake (offline, for development) or vertex (billed)")
@@ -43,6 +46,9 @@ func runRAG(args []string) error {
 	spend := fset.Bool("spend", false, "rebuild --embedder vertex: confirm that this calls a billed API")
 	fset.Parse(args[1:])
 
+	if sub == "questions" {
+		return runQuestions(context.Background(), corpusFlags{dir: *corpus, bucket: *corpusBucket, notesBucket: *notesBucket, checkinSource: *checkinSource, book: book}, *questions, *questionsBucket, *questionsObject)
+	}
 	var spec string
 	given := 0
 	for _, f := range []struct{ flag, kind string }{{*postgres, "postgres"}, {*cloudsql, "cloudsql"}} {

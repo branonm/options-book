@@ -110,3 +110,34 @@ Rule 10 gives half of $1.50, $0.75. The order is a buy-to-close, good till cance
 
 Premium on the block is $600, so the breakeven is 50.00 - 600 / 300 = 48.00.
 `
+
+// syntheticQuestions is the synthetic retrieval test set (item 7c): questions over
+// the synthetic corpus and the passages that must come back, in the format of the
+// real private set.
+var syntheticQuestions = map[string]any{"questions": []map[string]any{
+	q("s01", "What price do I put the buy-to-close order at after a call fills?", "meaning", exp("rulebook.md", "Rule 10 — The closer")),
+	q("s02", "Should I roll a call that is in the money with a few days left?", "meaning", exp("rulebook.md", "Rule 3 — Roll trigger")),
+	q("s03", "How is a block's breakeven worked out?", "meaning", exp("rulebook.md", "Rule 11 — Breakeven"), exp("example.md", "The breakeven")),
+	q("s04", "Can I check a ticket against a quote taken after the close?", "meaning", exp("rulebook.md", "Hard constraint 7 — Quote window")),
+	q("s05", "What was wrong with dating a snapshot by the clock?", "meaning", exp("bugs.md", "B1 — an unknown snapshot name fell back to the clock")),
+	q("s06", "Which BBB closer was cancelled and replaced?", "both", expOnly("decisions.md", "Replace the BBB closer")),
+	q("s07", "Which closers did the 2026-02-06 check-in list?", "both", exp("checkin:2026-02-06", "Closers (Rule 10)")),
+	q("s08", "B2", "exact", exp("bugs.md", "B2 — a sealed snapshot took a write")),
+	q("s09", "Why is the closer exactly half of the fill?", "meaning", expText("decisions.md", "The closer is half the fill.")),
+}}
+
+func q(id, text, tests string, must ...map[string]string) map[string]any {
+	return map[string]any{"id": id, "question": text, "tests": tests, "must_return": must}
+}
+
+func exp(source, heading string) map[string]string {
+	return map[string]string{"source": source, "heading": heading}
+}
+
+func expOnly(source, contains string) map[string]string {
+	return map[string]string{"source": source, "heading_contains": contains}
+}
+
+func expText(source, contains string) map[string]string {
+	return map[string]string{"source": source, "text_contains": contains}
+}

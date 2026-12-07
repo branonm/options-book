@@ -58,10 +58,16 @@ func (b *Bucket) ReadFile(ctx context.Context, p string) ([]byte, string, error)
 	if p == "" || strings.HasPrefix(clean, "..") || strings.HasPrefix(clean, "/") {
 		return nil, "", fmt.Errorf("corpus path %q is outside the corpus", p)
 	}
-	obj := b.base() + "/storage/v1/b/" + url.PathEscape(b.Name) + "/o/" + url.PathEscape(b.prefix()+clean)
+	return b.ReadObject(ctx, b.prefix()+clean)
+}
+
+// ReadObject reads one object of the bucket by its full name, pinned to the
+// generation just reported, and returns that generation as the version.
+func (b *Bucket) ReadObject(ctx context.Context, name string) ([]byte, string, error) {
+	obj := b.base() + "/storage/v1/b/" + url.PathEscape(b.Name) + "/o/" + url.PathEscape(name)
 	meta, err := b.get(ctx, obj+"?fields=generation")
 	if err != nil {
-		return nil, "", fmt.Errorf("%s%s: %w", b.prefix(), clean, err)
+		return nil, "", fmt.Errorf("%s: %w", name, err)
 	}
 	var m struct{ Generation string }
 	if err := json.Unmarshal(meta, &m); err != nil {
@@ -69,11 +75,11 @@ func (b *Bucket) ReadFile(ctx context.Context, p string) ([]byte, string, error)
 	}
 	gen, err := strconv.ParseInt(m.Generation, 10, 64)
 	if err != nil || gen <= 0 {
-		return nil, "", fmt.Errorf("%s%s: generation %q", b.prefix(), clean, m.Generation)
+		return nil, "", fmt.Errorf("%s: generation %q", name, m.Generation)
 	}
 	body, err := b.get(ctx, fmt.Sprintf("%s?alt=media&generation=%d", obj, gen))
 	if err != nil {
-		return nil, "", fmt.Errorf("%s%s: %w", b.prefix(), clean, err)
+		return nil, "", fmt.Errorf("%s: %w", name, err)
 	}
 	return body, m.Generation, nil
 }

@@ -10,7 +10,8 @@
 //   - KindRulebook: one chunk per rule. A heading "Rule N" or "Hard constraint N"
 //     (any level) starts a chunk, which runs to the next heading of the same or a
 //     shallower level, so a rule's own sub-headings stay inside it. Text before the
-//     first heading is one chunk.
+//     first heading is one chunk. Any other heading of level 1 to 3 starts a chunk too
+//     (a Part's own sections), but only once a rule has ended or none is open.
 //   - KindLog: one chunk per dated entry. An entry starts at a heading, or at a
 //     bullet that is not indented, whose text begins with an ISO date
 //     (2026-12-06, optionally bold or in brackets). A bulleted entry runs to the next
@@ -343,7 +344,11 @@ func startsSection(kind Kind, cur *section, l line) (bool, meta) {
 			m.rule = canonicalRule(r[1], r[2])
 			return true, m
 		}
-		if cur == nil || level <= cur.meta.level {
+		// A rule keeps its own sub-headings: only a heading of its level or
+		// shallower ends it. Anything else is chunked by heading, as a doc is
+		// (levels 1 to 3), so a Part's own sections ("Hard constraints") are not
+		// swallowed by the Part's heading.
+		if cur == nil || (cur.meta.rule != "" && level <= cur.meta.level) || (cur.meta.rule == "" && level <= 3) {
 			return true, m
 		}
 	case KindLog:
