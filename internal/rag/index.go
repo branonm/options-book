@@ -157,11 +157,12 @@ type Mem struct {
 	mu      sync.Mutex
 	chunks  map[string]Chunk
 	sources map[[2]string][]byte            // (source, version) → the whole text
+	order   map[[2]string]int               // (source, version) → when it was stored; the highest of a source is its newest
 	emb     map[string]map[string][]float32 // model → sha → vector
 }
 
 func NewMem() *Mem {
-	return &Mem{chunks: map[string]Chunk{}, sources: map[[2]string][]byte{}, emb: map[string]map[string][]float32{}}
+	return &Mem{chunks: map[string]Chunk{}, sources: map[[2]string][]byte{}, order: map[[2]string]int{}, emb: map[string]map[string][]float32{}}
 }
 
 func (m *Mem) AddSources(_ context.Context, sources []Source) (int, error) {
@@ -177,6 +178,7 @@ func (m *Mem) AddSources(_ context.Context, sources []Source) (int, error) {
 			return n, errors.New("a source needs a name and a version")
 		}
 		m.sources[k] = append([]byte(nil), s.Body...)
+		m.order[k] = len(m.order) + 1
 		n++
 	}
 	return n, nil

@@ -199,4 +199,181 @@ func Contract(t *testing.T, newIndex func(t *testing.T) rag.Index, sources []rag
 			t.Errorf("counts %v", n)
 		}
 	})
+
+	searchable := func(t *testing.T, idx rag.Index) rag.Searcher {
+		s, ok := idx.(rag.Searcher)
+		if !ok {
+			t.Fatalf("%T is not a rag.Searcher", idx)
+		}
+		return s
+	}
+	text := func(c rag.Chunk) string { return c.Heading + " " + c.Text }
+	in := func(cs []rag.Chunk, sha string) bool {
+		for _, c := range cs {
+			if c.SHA == sha {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("a passage's own words and vector find it", func(t *testing.T) {
+		idx := newIndex(t)
+		if _, err := rebuild(idx, fake, rag.RebuildOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		s := searchable(t, idx)
+		for _, c := range chunks {
+			vecs, err := fake.Embed(ctx, embed.Query, []string{c.Text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			near, err := s.Nearest(ctx, fake.Model(), vecs[0], rag.Filter{}, 3)
+			if err != nil || len(near) == 0 || near[0].Text != c.Text {
+				t.Errorf("vector search for the text of %s line %d: %v (%v)", c.Source, c.StartLine, near, err)
+			}
+			ft, err := s.FullText(ctx, rag.Tokens(text(c)), rag.Filter{}, 10)
+			if err != nil || !in(ft, c.SHA) {
+				t.Errorf("full-text search for the words of %s line %d did not return it in the top 10 (%v)", c.Source, c.StartLine, err)
+			}
+			// What comes back is the stored chunk, whole.
+			for _, got := range ft {
+				if got.SHA == c.SHA && !reflect.DeepEqual(got, c) {
+					t.Errorf("full-text returned %+v, want %+v", got, c)
+				}
+			}
+		}
+		if ft, err := s.FullText(ctx, nil, rag.Filter{}, 5); err != nil || len(ft) != 0 {
+			t.Errorf("no words matched %d chunks (%v)", len(ft), err)
+		}
+		if ft, err := s.FullText(ctx, []string{"qqzzxxnomatch"}, rag.Filter{}, 5); err != nil || len(ft) != 0 {
+			t.Errorf("an unknown word matched %d chunks (%v)", len(ft), err)
+		}
+		other := embed.Fake{Dims: 99}
+		v, _ := other.Embed(ctx, embed.Query, []string{"anything"})
+		if near, err := s.Nearest(ctx, other.Model(), v[0], rag.Filter{}, 5); err != nil || len(near) != 0 {
+			t.Errorf("a model with no embeddings returned %d chunks (%v)", len(near), err)
+		}
+	})
+
+	t.Run("filters narrow both rankings", func(t *testing.T) {
+		idx := newIndex(t)
+		if _, err := rebuild(idx, fake, rag.RebuildOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		s := searchable(t, idx)
+		all := rag.Filter{}
+		everyWord := func() []string {
+			var ws []string
+			for _, c := range chunks {
+				ws = append(ws, rag.Tokens(text(c))...)
+			}
+			return ws
+		}()
+		qv, _ := fake.Embed(ctx, embed.Query, []string{"rule"})
+		both := func(f rag.Filter) [][]rag.Chunk {
+			ft, err := s.FullText(ctx, everyWord, f, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nr, err := s.Nearest(ctx, fake.Model(), qv[0], f, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return [][]rag.Chunk{ft, nr}
+		}
+		base := both(all)
+		var sawSource, sawRule, sawDate bool
+		for _, c := range chunks {
+			f := rag.Filter{Source: c.Source}
+			for _, got := range both(f) {
+				for _, g := range got {
+					if g.Source != c.Source {
+						t.Errorf("source filter %s returned %s", c.Source, g.Source)
+					}
+				}
+				sawSource = sawSource || len(got) > 0
+			}
+			if c.Rule != "" {
+				for _, got := range both(rag.Filter{Rule: c.Rule}) {
+					for _, g := range got {
+						if g.Rule != c.Rule {
+							t.Errorf("rule filter %s returned a chunk of rule %q", c.Rule, g.Rule)
+						}
+					}
+					sawRule = sawRule || in(got, c.SHA)
+				}
+			}
+			if c.Date != "" {
+				for _, got := range both(rag.Filter{DateFrom: c.Date, DateTo: c.Date}) {
+					for _, g := range got {
+						if g.Date != c.Date {
+							t.Errorf("date filter %s returned a chunk dated %q", c.Date, g.Date)
+						}
+					}
+					sawDate = sawDate || in(got, c.SHA)
+				}
+				for _, got := range both(rag.Filter{DateFrom: "9999-01-01"}) {
+					if len(got) != 0 {
+						t.Errorf("a date range after every chunk returned %d", len(got))
+					}
+				}
+			}
+		}
+		if !sawSource || !sawRule || !sawDate {
+			t.Errorf("the corpus did not exercise every filter (source %v, rule %v, date %v)", sawSource, sawRule, sawDate)
+		}
+		for i, got := range base {
+			if len(got) != len(chunks) && i == 1 {
+				t.Errorf("vector search with no filter returned %d of %d chunks", len(got), len(chunks))
+			}
+		}
+	})
+
+	t.Run("search reads the newest version of a source unless one is named", func(t *testing.T) {
+		idx := newIndex(t)
+		if _, err := rebuild(idx, fake, rag.RebuildOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		edited := append(append([]byte(nil), sources[0].Body...), []byte("\nA closing line about zebrafish.\n")...)
+		next := rag.NewSource(sources[0].Name, sources[0].Kind, sources[0].Date, edited)
+		nextChunks, err := rag.ChunkSource(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rag.Rebuild(ctx, idx, fake, []rag.Source{next}, nextChunks, rag.RebuildOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		s := searchable(t, idx)
+		var words []string
+		for _, c := range chunks {
+			if c.Source == next.Name {
+				words = append(words, rag.Tokens(text(c))...)
+			}
+		}
+		qv, _ := fake.Embed(ctx, embed.Query, []string{"rule"})
+		for name, run := range map[string]func(f rag.Filter) ([]rag.Chunk, error){
+			"full-text": func(f rag.Filter) ([]rag.Chunk, error) { return s.FullText(ctx, words, f, 1000) },
+			"vector":    func(f rag.Filter) ([]rag.Chunk, error) { return s.Nearest(ctx, fake.Model(), qv[0], f, 1000) },
+		} {
+			got, err := run(rag.Filter{Source: next.Name})
+			if err != nil || len(got) == 0 {
+				t.Fatalf("%s: %v (%d)", name, err, len(got))
+			}
+			for _, c := range got {
+				if c.Version != next.Version {
+					t.Errorf("%s: the default read a chunk of version %s, newest is %s", name, c.Version, next.Version)
+				}
+			}
+			old, err := run(rag.Filter{Source: next.Name, Version: sources[0].Version})
+			if err != nil || len(old) == 0 {
+				t.Fatalf("%s pinned to the old version: %v (%d)", name, err, len(old))
+			}
+			for _, c := range old {
+				if c.Version != sources[0].Version {
+					t.Errorf("%s: a pinned read returned version %s", name, c.Version)
+				}
+			}
+		}
+	})
 }

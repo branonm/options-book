@@ -90,6 +90,9 @@ type Deps struct {
 	// Notes is the owner's working notes. With it nil, the notes tools aren't offered.
 	Notes notes.Store
 
+	// Search, when set, offers the search tool over the retrieval index (search.go).
+	Search *SearchDeps
+
 	// Replay, when set, puts the server in stored-quote mode (replay.go): ticket by contract
 	// and recommend read the stored responses it names and never fetch. It excludes Vault.
 	Replay *Replay
@@ -130,7 +133,8 @@ const Instructions = `options-book: the owner's options wheel book, computed by 
 	`A check-in through the server: history_plan per account; open_snapshot; ingest every Robinhood response unedited ` +
 	`(say verbatim=false with a note if you retyped one); history_add per account; seal_snapshot; then checkin, diff, book. ` +
 	`Everything stored is permanent: nothing can be changed or removed, and a sealed snapshot takes no new inputs. ` +
-	`The owner's working notes (PLAN.md, BUGS.md, design docs) are read with notes_read and changed with notes_write against the generation just read; earlier generations are kept and nothing is deleted.`
+	`The owner's working notes (PLAN.md, BUGS.md, design docs) are read with notes_read and changed with notes_write against the generation just read; earlier generations are kept and nothing is deleted. ` +
+	`search finds passages in the owner's rulebook, worked examples, decision and bug logs, notes and check-in reports; it returns the stored text with its source and generation, never a summary, so cite what it returns and say nothing it does not.`
 
 // Register adds every read tool to server.
 func Register(server *mcp.Server, d *Deps) {
@@ -181,6 +185,9 @@ func Register(server *mcp.Server, d *Deps) {
 	}
 	if d.Notes != nil {
 		registerNotes(server, s)
+	}
+	if d.Search != nil {
+		registerSearch(server, s)
 	}
 	if d.Reload != nil {
 		registerReconfig(server, s)

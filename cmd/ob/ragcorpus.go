@@ -180,35 +180,40 @@ func (m *checkinMaker) snapshots() (fs.FS, []string, error) {
 	return s.FS, s.Snapshots, nil
 }
 
-// runQuestions reads a retrieval question set and a corpus, chunks the corpus the
-// way a rebuild would, and says which expected passages match a chunk: a heading
-// that does not is found before a question is scored and before anything is
-// embedded. It needs no store and sends nothing.
-func runQuestions(ctx context.Context, cf corpusFlags, file, bucket, object string) error {
+// loadQuestions reads a retrieval question set from a file or from a bucket object.
+func loadQuestions(ctx context.Context, file, bucket, object string) (rag.QuestionSet, error) {
 	var raw []byte
 	switch {
 	case (file == "") == (bucket == ""):
-		return errors.New("ob rag questions: give exactly one of --questions FILE or --questions-bucket NAME")
+		return rag.QuestionSet{}, errors.New("give exactly one of --questions FILE or --questions-bucket NAME")
 	case file != "":
 		b, err := os.ReadFile(file)
 		if err != nil {
-			return err
+			return rag.QuestionSet{}, err
 		}
 		raw = b
 	default:
 		c, err := storageClient(ctx)
 		if err != nil {
-			return fmt.Errorf("questions bucket: Application Default Credentials: %w", err)
+			return rag.QuestionSet{}, fmt.Errorf("questions bucket: Application Default Credentials: %w", err)
 		}
 		b, _, err := (&ragsrc.Bucket{Name: bucket, Client: c}).ReadObject(ctx, object)
 		if err != nil {
-			return err
+			return rag.QuestionSet{}, err
 		}
 		raw = b
 	}
-	qs, err := rag.ParseQuestions(raw)
+	return rag.ParseQuestions(raw)
+}
+
+// runQuestions reads a retrieval question set and a corpus, chunks the corpus the
+// way a rebuild would, and says which expected passages match a chunk: a heading
+// that does not is found before a question is scored and before anything is
+// embedded. It needs no store and sends nothing.
+func runQuestions(ctx context.Context, cf corpusFlags, file, bucket, object string) error {
+	qs, err := loadQuestions(ctx, file, bucket, object)
 	if err != nil {
-		return err
+		return fmt.Errorf("ob rag questions: %w", err)
 	}
 	loaded, err := cf.load(ctx)
 	if err != nil {

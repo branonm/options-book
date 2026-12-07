@@ -27,7 +27,7 @@ func TestEvalDryRunSendsNothing(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("%d %v", code, err)
 	}
-	for _, want := range []string{"dry run: nothing is sent", "cases scored:     3 (skipped, replay unsupported: 1)", "tools:            9", "tool definitions sha256"} {
+	for _, want := range []string{"dry run: nothing is sent", "cases scored:     3 (skipped, replay unsupported: 1)", "tools:            10", "tool definitions sha256"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("dry run output lacks %q:\n%s", want, b.String())
 		}

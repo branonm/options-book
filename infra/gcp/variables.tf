@@ -70,3 +70,15 @@ variable "notes_bucket" {
   type        = string
   default     = ""
 }
+
+variable "embed_model" {
+  type        = string
+  default     = "text-embedding-005"
+  description = "The Vertex AI embedding model the retrieval index was built with (EMBED_MODEL). `search` embeds each question with it, so it must be a model the index holds embeddings for (`ob rag status` lists them). Empty makes `search` rank by words only."
+}
+
+variable "embed_dims" {
+  type        = number
+  default     = 768
+  description = "The vector length the index was built with (EMBED_DIMS); with embed_model it names the stored model, text-embedding-005@768. 0 is the model's own."
+}

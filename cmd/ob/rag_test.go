@@ -179,3 +179,23 @@ func TestRAGQuestionsOnTheSyntheticCorpus(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryEmbedderAndKs(t *testing.T) {
+	if e, err := queryEmbedder("", "", 0, "", "", 1, false, false); e != nil || err != nil {
+		t.Errorf("no --embedder means full-text only: %v, %v", e, err)
+	}
+	if _, err := queryEmbedder("vertex", "text-embedding-005", 768, "p", "us-east1", 1, false, false); err == nil || !strings.Contains(err.Error(), "--spend") {
+		t.Errorf("vertex without --spend: %v", err)
+	}
+	if e, err := queryEmbedder("fake", "", 16, "", "", 1, false, false); err != nil || e.Model() != "fake-hash/16" {
+		t.Errorf("fake: %v, %v", e, err)
+	}
+	if ks, err := parseKs("1, 3,10"); err != nil || len(ks) != 3 || ks[2] != 10 {
+		t.Errorf("ks %v, %v", ks, err)
+	}
+	for _, bad := range []string{"", "0", "a", "1,,3", "-2"} {
+		if _, err := parseKs(bad); err == nil {
+			t.Errorf("--ks %q was accepted", bad)
+		}
+	}
+}

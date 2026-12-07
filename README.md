@@ -83,7 +83,7 @@ regenerates the whole tree.
 | `ob reconcile` | the ledger against the broker's own realized option P&L |
 | `ob db` | import, export, verify, migrate and check a store (Cloud SQL, or a local PostgreSQL) |
 | `ob cred` | manage the broker credentials the server uses |
-| `ob rag` | the retrieval index (item 7b) and its test set (7c): `questions` checks that every passage a retrieval question expects matches exactly one chunk of a corpus (no store, nothing sent); `migrate` (pgvector, the chunk, embedding and source_body tables; run by the owner), `rebuild` (read a corpus, chunk it and embed what is missing: `--corpus DIR`, or `--corpus-bucket` for the config bucket's `corpus/` prefix with `--notes-bucket` for notes and `--checkin-source` for check-in reports; `--embedder fake` offline, `vertex` billed and refused without `--spend`, with `--dry-run` first), `status`, `check-append-only`, `verify-citations` (every stored chunk against the stored original of its source) |
+| `ob rag` | the retrieval index (item 7b) and its test set (7c): `questions` checks that every passage a retrieval question expects matches exactly one chunk of a corpus (no store, nothing sent); `migrate` (pgvector, the chunk, embedding and source_body tables; run by the owner), `rebuild` (read a corpus, chunk it and embed what is missing: `--corpus DIR`, or `--corpus-bucket` for the config bucket's `corpus/` prefix with `--notes-bucket` for notes and `--checkin-source` for check-in reports; `--embedder fake` offline, `vertex` billed and refused without `--spend`, with `--dry-run` first), `status`, `check-append-only`, `verify-citations` (every stored chunk against the stored original of its source), `search` (what the server's `search` tool returns, from the command line: `--query`, `--k`, `--mode fulltext|vector|hybrid`, filters `--source --date-from --date-to --rule --generation`), `score` (recall@k of full-text, vector and hybrid over a question set against the index: `--questions`, a corpus to resolve it against, `--ks`; an `--embedder` is needed for the last two, and `vertex` is billed once per question and refused without `--spend`) |
 | `ob eval run` / `report` | the eval harness (item 7d): a model works a case with the server's read-only tools, graded by code; pass rates from stored run records |
 
 The server also offers **`recommend`** (no CLI twin: it pulls a live chain). Given a symbol, it pulls
@@ -92,6 +92,13 @@ response verbatim, and runs every contract through the same checks as `ticket`. 
 contract that passes for every account with free lots, marks the best strike per expiry, and picks
 the best on the emptiest ladder rung. Its limit is the midpoint rounded down to the tick, never below
 the bid. A below-band delta is kept only at an expiry where nothing in band passes.
+
+The server's `search` tool finds passages in the indexed rulebook, worked examples, logs, notes and check-in
+reports (item 7c): a question and optional filters (source, date range, rule number, generation) in; up to
+`k` passages out, best first, each the stored text exactly with its source, generation and line span, never a
+summary. It ranks by words (Postgres full-text, so a rule number, bug id or OCC symbol matches exactly) and by
+meaning (the question embedded by Vertex, then pgvector), merged by reciprocal rank. If Vertex is down or
+slow it ranks by words only and says so. By default it reads the newest stored version of each source.
 
 The server also keeps the owner's **working notes** (the plan, the bug log, design docs) in a private,
 versioned bucket (`NOTES_BUCKET`), outside git. `notes_list` shows them (with `versions`, every
