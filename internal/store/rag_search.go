@@ -109,6 +109,20 @@ func (p *Postgres) FullText(ctx context.Context, tokens []string, f rag.Filter, 
 	return out, nil
 }
 
+// StoredChunks is every chunk of the newest stored version of each source: the
+// passages a search with the zero Filter ranks. `ob rag score` resolves a
+// question's expected passages against these, so a question is checked against
+// the index it is ranked over, not against a corpus read later.
+func (p *Postgres) StoredChunks(ctx context.Context) ([]rag.Chunk, error) {
+	var args []any
+	sql := `SELECT ` + chunkColumns + ` FROM chunk c WHERE ` + strings.Join(filterSQL(rag.Filter{}, &args), " AND ") + ` ORDER BY c.sha256 COLLATE "C"`
+	out, err := p.query(ctx, sql, args)
+	if err != nil {
+		return nil, fmt.Errorf("stored chunks: %w", err)
+	}
+	return out, nil
+}
+
 // Nearest ranks chunks by cosine distance (<=>) between the question's vector
 // and their embedding under model: an exact scan, no approximate index.
 func (p *Postgres) Nearest(ctx context.Context, model string, vec []float32, f rag.Filter, limit int) ([]rag.Chunk, error) {
