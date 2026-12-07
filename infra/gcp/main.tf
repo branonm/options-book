@@ -54,6 +54,7 @@ locals {
     "cloudbuild.googleapis.com",
     "iam.googleapis.com",
     "billingbudgets.googleapis.com",
+    "aiplatform.googleapis.com", # Vertex AI text embeddings (item 7)
   ]
   # Cloud Run's deterministic URL, so the server can be told its own address
   # in the same apply that creates it.
