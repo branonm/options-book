@@ -101,7 +101,7 @@ func usage() {
   ob rag migrate (--postgres DSN | --cloudsql INSTANCE/DATABASE/USER) [--server-role ROLE]   (pgvector, chunk, embedding and source_body tables; run by the owner)
   ob rag rebuild (--postgres DSN | --cloudsql ...) --corpus DIR --embedder fake|vertex [--model ID --project ID --location L --dims N --spend] [--dry-run]   (vertex is billed: --dry-run first)
   ob rag questions --questions FILE | --questions-bucket NAME  (--corpus DIR | --corpus-bucket NAME ...)   (does every expected passage match a chunk? no store, nothing sent)
-  ob rag status | check-append-only (--postgres DSN | --cloudsql ...)
+  ob rag status | check-append-only | verify-citations (--postgres DSN | --cloudsql ...)
   ob eval run --cases FILE (--repo DIR | --export DIR --config-dir DIR) [--runs N] [--case ID] --prices FILE --ceiling DOLLARS (--out DIR | --bucket NAME) --project ID   (model under test, read-only tools, in process; --dry-run sends nothing)
   ob eval report (--out DIR | --bucket NAME) [--suite ID] [--baseline ID] [--list]   (pass rates from stored run records)
 

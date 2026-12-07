@@ -61,7 +61,7 @@ func runRAG(args []string) error {
 		return fmt.Errorf("ob rag %s: give exactly one of --postgres DSN or --cloudsql INSTANCE/DATABASE/USER", sub)
 	}
 	switch sub {
-	case "migrate", "rebuild", "status", "check-append-only":
+	case "migrate", "rebuild", "status", "check-append-only", "verify-citations":
 	default:
 		usage()
 	}
@@ -116,6 +116,22 @@ func runRAG(args []string) error {
 			return err
 		}
 		fmt.Printf("%s refuses UPDATE, DELETE and TRUNCATE on chunk, embedding and source_body for the connected user (each was tried in a transaction that was rolled back).\n", label)
+	case "verify-citations":
+		shas, err := pg.ChunkSHAs(ctx)
+		if err != nil {
+			return err
+		}
+		bad := 0
+		for _, sha := range shas {
+			if err := rag.VerifyCitation(ctx, pg, sha); err != nil {
+				bad++
+				fmt.Printf("  %v\n", err)
+			}
+		}
+		if bad > 0 {
+			return fmt.Errorf("%d of %d stored chunks do not check against their stored original", bad, len(shas))
+		}
+		fmt.Printf("%s: all %d stored chunks check against the stored original of their source (text, span, lines and sha256).\n", label, len(shas))
 	case "status":
 		shas, err := pg.ChunkSHAs(ctx)
 		if err != nil {

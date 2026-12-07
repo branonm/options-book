@@ -90,6 +90,7 @@ func TestRAGCommandsOnPostgres(t *testing.T) {
 	}
 	run("status")
 	run("check-append-only")
+	run("verify-citations")
 }
 
 func writeCorpus(t *testing.T, manifest string) string {
