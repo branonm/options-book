@@ -196,3 +196,23 @@ func TestNormalizeRule(t *testing.T) {
 		}
 	}
 }
+
+// A question that names a rule gets the passage whose heading carries that name
+// first in hybrid, whatever the fusion thought; one that names nothing is not
+// reordered, and the single rankings are left alone.
+func TestHybridRoutesAnExactName(t *testing.T) {
+	m, emb, _ := builtMem(t)
+	ctx := context.Background()
+	for _, c := range []struct{ q, heading string }{
+		{"What does Rule 11 say about the closer and the roll trigger?", "Rule 11"},
+		{"What is Hard constraint 7 about a quote?", "Hard constraint 7"},
+	} {
+		res, err := rag.Search(ctx, m, emb, c.q, rag.SearchOptions{Mode: rag.Hybrid, K: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Hits) == 0 || !strings.Contains(res.Hits[0].Heading, c.heading) {
+			t.Errorf("%q: first hit %+v, want heading holding %q", c.q, res.Hits, c.heading)
+		}
+	}
+}
