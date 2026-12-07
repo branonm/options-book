@@ -312,3 +312,36 @@ func TestVectorLiteral(t *testing.T) {
 		t.Error("empty vector accepted")
 	}
 }
+
+// A source edited after the index was built has its old chunks stored beside the
+// new ones; StoredChunks, which `ob rag score` resolves questions against, is the
+// newest version of each source only, so a question can still be matched.
+func TestStoredChunksAreTheNewestVersion(t *testing.T) {
+	p := scratchRAG(t)
+	ctx := context.Background()
+	build := func(body string) rag.Source {
+		s := rag.NewSource("BUGS.md", rag.KindDoc, "", []byte(body))
+		chunks, err := rag.ChunkCorpus([]rag.Source{s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rebuildFake(ctx, p, []rag.Source{s}, chunks); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	build("# Bugs\n\n## B12 old\n\nthe first wording\n")
+	v2 := build("# Bugs\n\n## B12 new\n\nthe second wording\n")
+	got, err := p.StoredChunks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("no stored chunks")
+	}
+	for _, c := range got {
+		if c.Version != v2.Version {
+			t.Errorf("chunk %q is version %s, want only the newest %s", c.Heading, c.Version, v2.Version)
+		}
+	}
+}

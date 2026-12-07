@@ -121,19 +121,6 @@ func runRAG(args []string) error {
 		if qs, err = loadQuestions(context.Background(), *questions, *questionsBucket, *questionsObject); err != nil {
 			return fmt.Errorf("ob rag score: %w", err)
 		}
-		loaded, err := corpusFlags{dir: *corpus, bucket: *corpusBucket, notesBucket: *notesBucket, checkinSource: *checkinSource, book: book}.load(context.Background())
-		if err != nil {
-			return err
-		}
-		if chunks, err = rag.ChunkCorpus(loaded.Sources); err != nil {
-			return err
-		}
-		res = rag.ResolveQuestions(qs, chunks)
-		for _, r := range res {
-			for _, p := range r.Problems {
-				return fmt.Errorf("ob rag score: question %s: %s", r.Question, p)
-			}
-		}
 	}
 
 	db, err := openDB(spec)
@@ -207,6 +194,20 @@ func runRAG(args []string) error {
 		if emb == nil {
 			modes = []rag.Mode{rag.FullText}
 			fmt.Println("No --embedder: scoring full-text only.")
+		}
+		// Resolve against the index being ranked (the newest stored version of each
+		// source), not a corpus read now: a source edited since the last rebuild has
+		// other chunk hashes in the corpus than in the index and could never match.
+		stored, err := pg.StoredChunks(ctx)
+		if err != nil {
+			return err
+		}
+		chunks = stored
+		res = rag.ResolveQuestions(qs, chunks)
+		for _, r := range res {
+			for _, p := range r.Problems {
+				return fmt.Errorf("ob rag score: question %s: %s (in the index, which may predate an edit: rebuild it)", r.Question, p)
+			}
 		}
 		rep, err := rag.ScoreQuestions(ctx, pg, emb, qs, res, ksList, modes)
 		if err != nil {
