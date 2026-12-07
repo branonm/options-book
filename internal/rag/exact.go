@@ -58,27 +58,45 @@ outer:
 	return false
 }
 
-// routeExact moves the hits whose heading holds any exact name of the question
-// to the front, keeping the order within both groups.
+// rowHas says whether the text has a table row for the rule the name calls out
+// ("| 7 | ..."): the way the rule-status table answers for a rule that has no
+// section of its own, such as an unused one.
+func rowHas(text string, name []string) bool {
+	if len(name) != 2 || name[0] != "rule" {
+		return false
+	}
+	prefix := "| " + name[1] + " |"
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// routeExact moves the hits to the front in two tiers, each keeping the fused
+// order: first those whose heading holds an exact name of the question, then
+// those with a table row for a named rule; the rest follow.
 func routeExact(question string, hits []Hit) []Hit {
 	names := exactNames(question)
 	if len(names) == 0 {
 		return hits
 	}
-	var front, rest []Hit
+	var heads, rows, rest []Hit
 	for _, h := range hits {
-		hit := false
+		head, row := false, false
 		for _, n := range names {
-			if headingHas(h.Heading, n) {
-				hit = true
-				break
-			}
+			head = head || headingHas(h.Heading, n)
+			row = row || rowHas(h.Text, n)
 		}
-		if hit {
-			front = append(front, h)
-		} else {
+		switch {
+		case head:
+			heads = append(heads, h)
+		case row:
+			rows = append(rows, h)
+		default:
 			rest = append(rest, h)
 		}
 	}
-	return append(front, rest...)
+	return append(append(heads, rows...), rest...)
 }

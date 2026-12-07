@@ -36,3 +36,27 @@ func TestRouteExactKeepsOrderWithinGroups(t *testing.T) {
 		t.Error("a question with no exact name was reordered")
 	}
 }
+
+func TestRouteExactPutsATableRowAfterTheHeading(t *testing.T) {
+	table := Chunk{SHA: "t", Heading: "Rule status", Text: "| # | Rule | Status |\n|---|---|---|\n| 6 | Pre-stated max risk | active |\n| 7 | *(unused)* | — |\n"}
+	hits := []Hit{{Chunk: Chunk{SHA: "a", Heading: "Sub-steps"}}, {Chunk: table}, {Chunk: Chunk{SHA: "r6", Heading: "Rule 6 — Max risk"}}}
+	order := func(hs []Hit) string {
+		s := ""
+		for _, h := range hs {
+			s += h.SHA + " "
+		}
+		return s
+	}
+	// Rule 7 has no section: its row in the status table comes first.
+	if got := order(routeExact("Is Rule 7 in use?", hits)); got != "t a r6 " {
+		t.Errorf("rule 7: %s", got)
+	}
+	// Rule 6 has a section: the heading wins, the table follows.
+	if got := order(routeExact("What does Rule 6 say?", hits)); got != "r6 t a " {
+		t.Errorf("rule 6: %s", got)
+	}
+	// "| 7 |" is not a row for rule 17 or for a question that names no rule.
+	if rowHas("| 17 | x |", []string{"rule", "7"}) || rowHas(table.Text, []string{"b12"}) {
+		t.Error("a row matched a name it does not hold")
+	}
+}
