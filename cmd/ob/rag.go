@@ -10,8 +10,11 @@ import (
 	"flag"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/branonm/options-book/internal/embed"
+	"github.com/branonm/options-book/internal/obmcp"
 	"github.com/branonm/options-book/internal/rag"
 	"github.com/branonm/options-book/internal/store"
 )
@@ -43,7 +46,17 @@ func runRAG(args []string) error {
 	noTask := fset.Bool("no-task-type", false, "rebuild --embedder vertex: leave task_type out, for a model that takes none")
 	batch := fset.Int("batch", 16, "rebuild: chunks embedded and stored at a time; a failed run keeps what it finished")
 	dry := fset.Bool("dry-run", false, "rebuild: count what would be stored and embedded; store and send nothing")
-	spend := fset.Bool("spend", false, "rebuild --embedder vertex: confirm that this calls a billed API")
+	spend := fset.Bool("spend", false, "rebuild, search, score --embedder vertex: confirm that this calls a billed API")
+	query := fset.String("query", "", "search: the question")
+	topK := fset.Int("k", 5, "search: passages returned")
+	mode := fset.String("mode", "hybrid", "search: fulltext, vector or hybrid (the last two need --embedder)")
+	filter := rag.Filter{}
+	fset.StringVar(&filter.Source, "source", "", "search: only this source")
+	fset.StringVar(&filter.DateFrom, "date-from", "", "search: only passages dated on or after YYYY-MM-DD")
+	fset.StringVar(&filter.DateTo, "date-to", "", "search: only passages dated on or before YYYY-MM-DD")
+	fset.StringVar(&filter.Version, "generation", "", "search: this version of each source (default the newest stored)")
+	ruleFlag := fset.String("rule", "", "search: only this rule, 10 or \"Hard constraint 7\"")
+	ks := fset.String("ks", "1,3,5,10", "score: the k values of recall@k, comma separated")
 	fset.Parse(args[1:])
 
 	if sub == "questions" {
@@ -61,7 +74,7 @@ func runRAG(args []string) error {
 		return fmt.Errorf("ob rag %s: give exactly one of --postgres DSN or --cloudsql INSTANCE/DATABASE/USER", sub)
 	}
 	switch sub {
-	case "migrate", "rebuild", "status", "check-append-only", "verify-citations":
+	case "migrate", "rebuild", "status", "check-append-only", "verify-citations", "search", "score":
 	default:
 		usage()
 	}
@@ -88,6 +101,38 @@ func runRAG(args []string) error {
 		fmt.Printf("Corpus: %d sources, %d chunks.\n", len(loaded.Sources), len(chunks))
 		for _, s := range skipped {
 			fmt.Printf("  check-in skipped: %s\n", s)
+		}
+	}
+
+	var qs rag.QuestionSet
+	var res []rag.Resolution
+	var ksList []int
+	if sub == "search" || sub == "score" {
+		var err error
+		if emb, err = queryEmbedder(*embedder, *model, *dims, *project, *location, *maxBatch, *noTask, *spend); err != nil {
+			return err
+		}
+	}
+	if sub == "score" {
+		var err error
+		if ksList, err = parseKs(*ks); err != nil {
+			return err
+		}
+		if qs, err = loadQuestions(context.Background(), *questions, *questionsBucket, *questionsObject); err != nil {
+			return fmt.Errorf("ob rag score: %w", err)
+		}
+		loaded, err := corpusFlags{dir: *corpus, bucket: *corpusBucket, notesBucket: *notesBucket, checkinSource: *checkinSource, book: book}.load(context.Background())
+		if err != nil {
+			return err
+		}
+		if chunks, err = rag.ChunkCorpus(loaded.Sources); err != nil {
+			return err
+		}
+		res = rag.ResolveQuestions(qs, chunks)
+		for _, r := range res {
+			for _, p := range r.Problems {
+				return fmt.Errorf("ob rag score: question %s: %s", r.Question, p)
+			}
 		}
 	}
 
@@ -150,6 +195,28 @@ func runRAG(args []string) error {
 		for _, m := range models {
 			fmt.Printf("  %d embeddings under %s\n", counts[m], m)
 		}
+	case "search":
+		filter.Rule = rag.NormalizeRule(*ruleFlag)
+		got, err := rag.Search(ctx, pg, emb, *query, rag.SearchOptions{Mode: rag.Mode(*mode), K: *topK, Filter: filter})
+		if err != nil {
+			return err
+		}
+		fmt.Print(obmcp.SearchReport(*query, filter, got))
+	case "score":
+		modes := rag.Modes
+		if emb == nil {
+			modes = []rag.Mode{rag.FullText}
+			fmt.Println("No --embedder: scoring full-text only.")
+		}
+		rep, err := rag.ScoreQuestions(ctx, pg, emb, qs, res, ksList, modes)
+		if err != nil {
+			return err
+		}
+		model := "none"
+		if emb != nil {
+			model = emb.Model()
+		}
+		fmt.Printf("%s: %d questions over %d chunks, embedding model %s.\n%s", label, len(qs.Questions), len(chunks), model, rep)
 	case "rebuild":
 		rep, err := rag.Rebuild(ctx, pg, emb, sources, chunks, rag.RebuildOptions{Batch: *batch, DryRun: *dry})
 		if err != nil {
@@ -186,4 +253,32 @@ func newEmbedder(kind, model string, dims int, project, location string, maxBatc
 		return &embed.Vertex{Project: project, Location: location, ModelID: model, Dims: dims, MaxBatch: maxBatch, NoTaskType: noTask}, nil
 	}
 	return nil, fmt.Errorf("ob rag rebuild: --embedder fake or vertex")
+}
+
+// queryEmbedder is the embedder `search` and `score` embed a question with: none
+// when --embedder is not given (full-text only), else the one the index was built
+// with, which must be named exactly (the model id carries the dimension). Vertex
+// is billed, a fraction of a cent per question, so it needs --spend.
+func queryEmbedder(kind, model string, dims int, project, location string, maxBatch int, noTask, spend bool) (embed.Embedder, error) {
+	switch kind {
+	case "":
+		return nil, nil
+	case "vertex":
+		if !spend {
+			return nil, fmt.Errorf("--embedder vertex calls a billed API once per question: add --spend")
+		}
+	}
+	return newEmbedder(kind, model, dims, project, location, maxBatch, noTask, true, false)
+}
+
+func parseKs(s string) ([]int, error) {
+	var ks []int
+	for _, f := range strings.Split(s, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("--ks %q: want whole numbers from 1, comma separated", s)
+		}
+		ks = append(ks, n)
+	}
+	return ks, nil
 }

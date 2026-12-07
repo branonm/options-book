@@ -25,6 +25,9 @@
 //	POSTGRES_DSN             STORE=postgres: a DSN for a local database (local testing only)
 //	CONFIG_BUCKET            optional: a bucket holding accounts.json and books/<book>/{book,rules}.json, read at startup instead of the compiled-in defaults (fails closed); with it set, the reload_config tool re-reads it without a deploy (also fails closed: a bad edit changes nothing)
 //	NOTES_BUCKET             optional: a private, versioned bucket for the owner's working notes (notes/<name>.md), served by notes_list, notes_read and notes_write; an unusable one is logged and the tools report it, the server still starts
+//	EMBED_MODEL              optional: the Vertex embedding model the index was built with (e.g. text-embedding-005); with it set, search embeds each question and ranks by meaning as well as by words, and without it search ranks by words only
+//	EMBED_DIMS               with EMBED_MODEL: the vector length the index was built with (0 or unset: the model's own); EMBED_MODEL and EMBED_DIMS together must name a model stored in the index
+//	VERTEX_LOCATION          with EMBED_MODEL: the Vertex location, e.g. us-east1
 //	CACHE_TTL                how long an opened, verified store is reused (default 5m)
 //	LOCAL_TESTING            "true" allows an http PUBLIC_URL (local testing only)
 //	PORT                     listen port (default 8080; Cloud Run sets it)
@@ -39,14 +42,17 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"strconv"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/branonm/options-book/internal/config"
 	"github.com/branonm/options-book/internal/cred"
+	"github.com/branonm/options-book/internal/embed"
 	"github.com/branonm/options-book/internal/gauth"
 	"github.com/branonm/options-book/internal/obmcp"
+	"github.com/branonm/options-book/internal/rag"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/store"
 )
@@ -87,6 +93,7 @@ func run() error {
 
 	deps, err := newDepsStore(project, storeConfig{
 		Kind: get("STORE"), Instance: get("CLOUDSQL_INSTANCE"), Database: get("CLOUDSQL_DATABASE"), User: get("CLOUDSQL_USER"), DSN: get("POSTGRES_DSN"), ConfigBucket: get("CONFIG_BUCKET"), NotesBucket: get("NOTES_BUCKET"),
+		EmbedModel: get("EMBED_MODEL"), EmbedDims: get("EMBED_DIMS"), VertexLocation: get("VERTEX_LOCATION"),
 	}, ttl)
 	if err != nil {
 		return err
@@ -128,6 +135,11 @@ type storeConfig struct {
 	// notes (internal/notes). Unlike ConfigBucket, an unusable one is logged and the
 	// notes tools report it; the server still starts.
 	NotesBucket string
+
+	// EmbedModel, EmbedDims and VertexLocation say how `search` embeds a question:
+	// the Vertex model and vector length the index was built with, and where to
+	// call it. EmbedModel empty means search ranks by words only.
+	EmbedModel, EmbedDims, VertexLocation string
 }
 
 // newDepsConfig is the server's dependencies without a store or credentials:
@@ -252,7 +264,40 @@ func newDepsStore(project string, sc storeConfig, ttl time.Duration) (*obmcp.Dep
 	if sc.NotesBucket != "" {
 		d.Notes = openNotes(context.Background(), sc.NotesBucket)
 	}
+	if d.Search, err = newSearch(project, sc, d.DB); err != nil {
+		return nil, err
+	}
 	return d, nil
+}
+
+// newSearch is the retrieval tool's dependencies: the store's index tables, and
+// Vertex to embed each question when EMBED_MODEL says which model the index was
+// built with. A store that cannot search (not PostgreSQL) offers no tool. A
+// server whose index has not been migrated still starts; search reports it.
+func newSearch(project string, sc storeConfig, db store.DB) (*obmcp.SearchDeps, error) {
+	idx, ok := db.(rag.Searcher)
+	if !ok {
+		return nil, nil
+	}
+	sd := &obmcp.SearchDeps{Index: idx, Timeout: 5 * time.Second}
+	if sc.EmbedModel == "" {
+		log.Printf("search: no EMBED_MODEL, ranking by words only")
+		return sd, nil
+	}
+	if sc.VertexLocation == "" {
+		return nil, fmt.Errorf("EMBED_MODEL needs VERTEX_LOCATION")
+	}
+	dims := 0
+	if sc.EmbedDims != "" {
+		n, err := strconv.Atoi(sc.EmbedDims)
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("EMBED_DIMS=%q: want a whole number", sc.EmbedDims)
+		}
+		dims = n
+	}
+	sd.Embedder = &embed.Vertex{Project: project, Location: sc.VertexLocation, ModelID: sc.EmbedModel, Dims: dims, MaxBatch: 1}
+	log.Printf("search: embedding questions with %s in %s", sd.Embedder.Model(), sc.VertexLocation)
+	return sd, nil
 }
 
 // buildCommit is the -X value, else the commit Go stamped into the binary.

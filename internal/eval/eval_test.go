@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/branonm/options-book/internal/obmcp"
+	"github.com/branonm/options-book/internal/rag"
 	"github.com/branonm/options-book/internal/store"
 	"github.com/branonm/options-book/internal/store/storetest"
 )
@@ -55,7 +56,7 @@ func TestSessionServesOnlyTheAllowlist(t *testing.T) {
 			t.Errorf("%s: definition lacks its description or schema", d.Name)
 		}
 	}
-	if got, want := strings.Join(names, ","), "book,checkin,diff,get_snapshot,ledger,list_snapshots,recommend,reconcile,ticket"; got != want {
+	if got, want := strings.Join(names, ","), "book,checkin,diff,get_snapshot,ledger,list_snapshots,recommend,reconcile,search,ticket"; got != want {
 		t.Errorf("tools = %s, want %s", got, want)
 	}
 	if !strings.Contains(s.Instructions, "places no orders") {
@@ -834,5 +835,29 @@ func TestRulesMatchTheContract(t *testing.T) {
 	byOption := Call{Name: "ticket", Args: json.RawMessage(`{"account":"roth","kind":"covered_call","option":"abc"}`)}
 	if r := ScoreRules(prop(a), nil, []Call{byOption}, ExpectAny); r.Pass {
 		t.Errorf("a ticket that names no contract must not back a proposal: %+v", r)
+	}
+}
+
+// search is on the allowlist, reads only the index the session was given, and
+// finds nothing when a case gave it no corpus.
+func TestSessionSearchReadsItsCorpusOnly(t *testing.T) {
+	root := storetest.ModuleRoot(t)
+	srcs, err := rag.ReadCorpus(os.DirFS(filepath.Join(root, "testdata", "synthetic", "corpus")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSession(context.Background(), DataSource{Repo: os.DirFS(storetest.DataRoot(root)), Corpus: srcs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := s.Call(context.Background(), "search", json.RawMessage(`{"question":"Rule 10 closer price","rule":"10"}`))
+	if r.IsError || !strings.Contains(r.Text, "Rule 10 — The closer") || !strings.Contains(r.Text, "rulebook.md") {
+		t.Errorf("search: %+v", r)
+	}
+	empty := newSession(t)
+	r = empty.Call(context.Background(), "search", json.RawMessage(`{"question":"Rule 10 closer price"}`))
+	if r.IsError || !strings.Contains(r.Text, "No passage matched") {
+		t.Errorf("search with no corpus: %+v", r)
 	}
 }

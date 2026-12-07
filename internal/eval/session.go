@@ -14,8 +14,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/branonm/options-book/internal/config"
+	"github.com/branonm/options-book/internal/embed"
 	"github.com/branonm/options-book/internal/layout"
 	"github.com/branonm/options-book/internal/obmcp"
+	"github.com/branonm/options-book/internal/rag"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/store"
 	"github.com/branonm/options-book/internal/strategy"
@@ -32,7 +34,7 @@ import (
 // credentials and reads only the stored responses a case names (SetStored), so
 // neither can fetch.
 var Allowlist = []string{
-	"book", "checkin", "diff", "get_snapshot", "ledger", "list_snapshots", "recommend", "reconcile", "ticket",
+	"book", "checkin", "diff", "get_snapshot", "ledger", "list_snapshots", "recommend", "reconcile", "search", "ticket",
 }
 
 // Tool is one tool as the server defines it: its name, description and input
@@ -128,6 +130,10 @@ type DataSource struct {
 	Export fs.FS
 	// Config holds accounts.json and books/. The synthetic repo carries its own.
 	Config fs.FS
+	// Corpus is the documents `search` reads: indexed into a throwaway in-memory
+	// index with the offline fake embedder before the session starts. Empty means
+	// search finds nothing, which is what a case that does not need it sees.
+	Corpus []rag.Source
 	Commit string
 }
 
@@ -138,6 +144,16 @@ func NewSession(ctx context.Context, ds DataSource) (*Session, error) {
 		return nil, fmt.Errorf("a session needs exactly one of a repo tree and an export tree")
 	}
 	replay := obmcp.NewReplay()
+	index, embedder := rag.NewMem(), embed.Fake{Dims: 64}
+	if len(ds.Corpus) > 0 {
+		chunks, err := rag.ChunkCorpus(ds.Corpus)
+		if err != nil {
+			return nil, fmt.Errorf("chunk the corpus: %w", err)
+		}
+		if _, err := rag.Rebuild(ctx, index, embedder, ds.Corpus, chunks, rag.RebuildOptions{}); err != nil {
+			return nil, fmt.Errorf("index the corpus: %w", err)
+		}
+	}
 	db := store.NewMem()
 	if ds.Repo != nil {
 		if _, err := store.ImportRepo(ctx, db, ds.Repo); err != nil {
@@ -169,6 +185,7 @@ func NewSession(ctx context.Context, ds DataSource) (*Session, error) {
 		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accts, AccountsSHA: asha,
 		DB: db, Spec: "memory-eval", Commit: commit, CacheTTL: 24 * time.Hour,
 		Replay: replay,
+		Search: &obmcp.SearchDeps{Index: index, Embedder: embedder},
 	})
 	ct, st := mcp.NewInMemoryTransports()
 	if _, err := server.Connect(ctx, st, nil); err != nil {

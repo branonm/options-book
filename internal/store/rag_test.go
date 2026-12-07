@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/branonm/options-book/internal/embed"
 	"github.com/branonm/options-book/internal/rag"
@@ -185,6 +186,27 @@ func TestRAGServerRoleReadsOnly(t *testing.T) {
 				t.Errorf("the server role ran %q: %v", stmt, err)
 			}
 		}
+	}
+	// The server's role can run both rankings: they only SELECT.
+	cfg := p.pool.Config().Copy()
+	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		_, err := c.Exec(ctx, "SET ROLE "+role)
+		return err
+	}
+	srvPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srvPool.Close()
+	srv := &Postgres{pool: srvPool}
+	chunks := corpusChunks(t)
+	fake := embed.Fake{Dims: 8} // what rebuildFake embedded with
+	vecs, _ := fake.Embed(ctx, embed.Query, []string{chunks[0].Text})
+	if got, err := srv.FullText(ctx, rag.Tokens(chunks[0].Heading+" "+chunks[0].Text), rag.Filter{}, 5); err != nil || len(got) == 0 {
+		t.Errorf("the server role's full-text search: %d chunks, %v", len(got), err)
+	}
+	if got, err := srv.Nearest(ctx, fake.Model(), vecs[0], rag.Filter{}, 5); err != nil || len(got) == 0 {
+		t.Errorf("the server role's vector search: %d chunks, %v", len(got), err)
 	}
 	for _, stmt := range []string{
 		`INSERT INTO source_body (source, version, kind, sha256, body)

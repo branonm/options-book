@@ -148,6 +148,13 @@ resource "google_cloud_run_v2_service" "mcp" {
           value = env.value
         }
       }
+      dynamic "env" {
+        for_each = var.embed_model == "" ? {} : { EMBED_MODEL = var.embed_model, EMBED_DIMS = tostring(var.embed_dims), VERTEX_LOCATION = var.region }
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
       # The store the server reads and writes: Cloud SQL (docs/cloud-sql-design.md).
       # The order is the one the live service already has (the keys, sorted), so
       # the plan shows no change to the list.

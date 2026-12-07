@@ -168,3 +168,27 @@ func TestStorePostgresLocal(t *testing.T) {
 		t.Errorf("the store is a %T", deps.DB)
 	}
 }
+
+func TestNewSearch(t *testing.T) {
+	pg := &store.Postgres{} // never queried here; it only has to be a rag.Searcher
+	sd, err := newSearch("p", storeConfig{}, pg)
+	if err != nil || sd == nil || sd.Index == nil || sd.Embedder != nil {
+		t.Errorf("no EMBED_MODEL must offer search by words only: %+v, %v", sd, err)
+	}
+	sd, err = newSearch("p", storeConfig{EmbedModel: "text-embedding-005", EmbedDims: "768", VertexLocation: "us-east1"}, pg)
+	if err != nil || sd.Embedder == nil || sd.Embedder.Model() != "text-embedding-005@768" {
+		t.Errorf("a configured model: %+v, %v", sd, err)
+	}
+	for name, sc := range map[string]storeConfig{
+		"no location": {EmbedModel: "text-embedding-005"},
+		"bad dims":    {EmbedModel: "text-embedding-005", VertexLocation: "us-east1", EmbedDims: "many"},
+		"neg dims":    {EmbedModel: "text-embedding-005", VertexLocation: "us-east1", EmbedDims: "-1"},
+	} {
+		if _, err := newSearch("p", sc, pg); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if sd, err := newSearch("p", storeConfig{}, store.NewMem()); err != nil || sd != nil {
+		t.Errorf("an in-memory store cannot search: %+v, %v", sd, err)
+	}
+}
