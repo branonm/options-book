@@ -311,16 +311,28 @@
     "text": "## The breakeven\n\nPremium on the block is $600, so the breakeven is 50.00 - 600 / 300 = 48.00."
   },
   {
-    "sha256": "43abe481cc153f0c3d77d344576c91f5c05ec5597e4443368726f955a006e537",
+    "sha256": "02eb4a509052766974108cf6b05812f0060b1417a6474a1800a31bbfc9cd3acf",
     "source": "rulebook.md",
     "kind": "rulebook",
     "version": "82bd810ebfa638257e3d506fe91afbae8fadcc1e70b88c56eca5433736b30448",
     "start": 0,
-    "end": 189,
+    "end": 96,
     "start_line": 1,
-    "end_line": 7,
+    "end_line": 3,
     "heading": "Synthetic Rulebook",
-    "text": "# Synthetic Rulebook\n\nSYNTHETIC. Fictional rules for the test suite; every number is an example.\n\n## Part A — Covered calls\n\nRules for the short calls written against shares already held."
+    "text": "# Synthetic Rulebook\n\nSYNTHETIC. Fictional rules for the test suite; every number is an example."
+  },
+  {
+    "sha256": "c0d80bd7ec0815b2d8cab6ab7f2e29b0b87eadb27723af0323699984470d0087",
+    "source": "rulebook.md",
+    "kind": "rulebook",
+    "version": "82bd810ebfa638257e3d506fe91afbae8fadcc1e70b88c56eca5433736b30448",
+    "start": 98,
+    "end": 189,
+    "start_line": 5,
+    "end_line": 7,
+    "heading": "Part A — Covered calls",
+    "text": "## Part A — Covered calls\n\nRules for the short calls written against shares already held."
   },
   {
     "sha256": "870da55ade8427751bfdeb4b021d7265ad534cf35f7ba2e1aa817c8a6a64da6a",
