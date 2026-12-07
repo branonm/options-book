@@ -76,3 +76,37 @@ func TestFullTextTFDiscountsLongPassages(t *testing.T) {
 		t.Error("no average length should score 0")
 	}
 }
+
+func TestGuardTopsLiftsEachRankingsTopBeyondTheKeptPrefix(t *testing.T) {
+	mk := func(shas ...string) []Hit {
+		var hs []Hit
+		for _, s := range shas {
+			hs = append(hs, Hit{Chunk: Chunk{SHA: s}})
+		}
+		return hs
+	}
+	ch := func(shas ...string) []Chunk {
+		var cs []Chunk
+		for _, s := range shas {
+			cs = append(cs, Chunk{SHA: s})
+		}
+		return cs
+	}
+	order := func(hs []Hit) string {
+		s := ""
+		for _, h := range hs {
+			s += h.SHA
+		}
+		return s
+	}
+	hits := mk("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k")
+	// k is the vector's top; g is the full-text's third. Both are lifted just
+	// after the first five, in fused order; the first five do not move.
+	got := order(guardTops(hits, ch("a", "b", "g"), ch("k")))
+	if got != "abcdegkfhij" {
+		t.Errorf("got %s, want abcdegkfhij", got)
+	}
+	if got := order(guardTops(mk("a", "b", "c"), ch("c"), ch("a"))); got != "abc" {
+		t.Errorf("short list: %s", got)
+	}
+}
