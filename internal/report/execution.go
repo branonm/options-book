@@ -87,7 +87,7 @@ func BuildExecution(cfg *config.Book, t *wheel.Ticket, snap *snapshot.Snapshot) 
 	orders := []struct {
 		role string
 		o    broker.EntryOrder
-	}{{"opener", broker.EntryOrder{Side: "sell", Effect: "open", Symbol: t.Symbol, Right: rightOf(t.Kind),
+	}{{"opener", broker.EntryOrder{Account: accountLine(acct), Side: "sell", Effect: "open", Symbol: t.Symbol, Right: rightOf(t.Kind),
 		Strike: t.Strike.String(), Expiry: t.Expiry, Qty: t.Qty, Limit: t.Limit.StringFixed(2), TIF: "gfd"}}}
 	if c := t.Closer; c != nil {
 		o := orders[0].o
@@ -145,6 +145,7 @@ func rightOf(kind string) string {
 
 func genericFields(o broker.EntryOrder) []broker.EntryField {
 	return []broker.EntryField{
+		{Name: "Account", Value: o.Account},
 		{Name: "Contract", Value: fmt.Sprintf("%s %s $%s %s", o.Symbol, o.Expiry, o.Strike, o.Right)},
 		{Name: "Action", Value: o.Side + " to " + o.Effect},
 		{Name: "Order type", Value: "limit"},
@@ -182,4 +183,14 @@ func printExecution(out io.Writer, ex *Execution) {
 type ticketJSON struct {
 	*wheel.Ticket
 	Execution *Execution `json:"execution,omitempty"`
+}
+
+// accountLine names an account the way the broker's form does (its label) and
+// its last four, so the owner can match it to the form's account selector.
+func accountLine(a *config.Account) string {
+	name := a.Label
+	if name == "" {
+		name = a.Name
+	}
+	return fmt.Sprintf("%s (ending %s)", name, a.Last4)
 }
