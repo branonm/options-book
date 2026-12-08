@@ -341,15 +341,16 @@ func LookupSync(name string) (OrderSync, error) {
 
 // EntryOrder is one order to be entered by hand or in a broker's web form.
 type EntryOrder struct {
-	Side   string // "sell" or "buy"
-	Effect string // "open" or "close"
-	Symbol string
-	Right  string // "call" or "put"
-	Strike string
-	Expiry string
-	Qty    int64
-	Limit  string
-	TIF    string // "gfd" or "gtc"
+	Account string // the account to enter it in, as the owner knows it (label and last four)
+	Side    string // "sell" or "buy"
+	Effect  string // "open" or "close"
+	Symbol  string
+	Right   string // "call" or "put"
+	Strike  string
+	Expiry  string
+	Qty     int64
+	Limit   string
+	TIF     string // "gfd" or "gtc"
 }
 
 // EntryField is one field of a broker's order form, in the form's order.
