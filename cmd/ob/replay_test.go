@@ -214,3 +214,99 @@ func TestReplayRecommendMatchesTheLiveRun(t *testing.T) {
 		t.Errorf("a symbol with no stored chain must be refused: %s", o.text)
 	}
 }
+
+// storePuts stores one underlying's put responses: the chain, the underlying's quote, the instruments and the quotes
+// (a put at strike k has |delta| 0.5 − 0.1×(44−k)), each fetched at `at`, and returns the sha256s in that order.
+func storePuts(t *testing.T, db store.DB, sym string, at time.Time) []string {
+	t.Helper()
+	var inst, quotes []string
+	for k := 40.0; k <= 48; k += 0.5 {
+		id := fmt.Sprintf("%s-%v", sym, k)
+		inst = append(inst, fmt.Sprintf(`{"id":"%s","chain_symbol":"%s","underlying_type":"equity","expiration_date":"2026-03-20","strike_price":"%.4f","type":"put","state":"active","tradability":"tradable","trade_value_multiplier":"100.0000","min_ticks":{"above_tick":"0.05","below_tick":"0.01","cutoff_price":"3.00"}}`, id, sym, k))
+		mid := 0.25*(k-41) + 0.20 // rising to the money: extrinsic -e.95 at
+		if k > 44 {
+			mid = (k - 44) + 0.95 - 0.1*(k-44) // in the money: intrinsic plus a falling extrinsic
+		}
+		quotes = append(quotes, fmt.Sprintf(`{"quote":{"instrument_id":"%s","bid_price":"%.2f","ask_price":"%.2f","mark_price":"%.2f","delta":"-%.6f","open_interest":900,"updated_at":"2026-02-13T15:59:00.000000000Z"}}`, id, mid-0.02, mid+0.02, mid, 0.5-0.1*(44-k)))
+	}
+	var shas []string
+	for i, r := range []struct{ call, args, body string }{
+		{"get_option_chains", `{"chain_symbol":"` + sym + `"}`, `{"data":{"chains":[{"symbol":"` + sym + `","expiration_dates":["2026-03-13","2026-03-20"]}]}}`},
+		{"get_equity_quotes", `{"symbols":["` + sym + `"]}`, `{"data":{"results":[{"quote":{"symbol":"` + sym + `","last_trade_price":"44.000000","venue_last_trade_time":"2026-02-13T15:59:00Z","state":"active"}}]}}`},
+		{"get_option_instruments", `{"chain_symbol":"` + sym + `","type":"put"}`, `{"data":{"instruments":[` + strings.Join(inst, ",") + `],"next":null}}`},
+		{"get_option_quotes", `{"instrument_ids":["` + sym + `"]}`, `{"data":{"results":[` + strings.Join(quotes, ",") + `]}}`},
+	} {
+		sha, _, err := store.StoreRaw(context.Background(), db, store.Raw{Call: r.call, Args: r.args, Body: []byte(r.body), FetchedAt: at.Add(time.Duration(i) * time.Second), Source: obmcp.RobinhoodSource})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shas = append(shas, sha)
+	}
+	return shas
+}
+
+func storePortfolio(t *testing.T, db store.DB, at time.Time, acct, bp string) string {
+	t.Helper()
+	body := `{"data":{"buying_power":{"buying_power":"` + bp + `"},"cash":"` + bp + `","equity_value":"24200","total_value":"50000"}}`
+	sha, _, err := store.StoreRaw(context.Background(), db, store.Raw{Call: "get_portfolio", Args: `{"account_number":"` + acct + `"}`, Body: []byte(body), FetchedAt: at, Source: obmcp.RobinhoodSource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sha
+}
+
+// A put recommendation replays from stored responses: the same strikes as live, the buying power of the stored
+// get_portfolio, the time of the stored quotes, and nothing fetched.
+func TestReplayRecommendPuts(t *testing.T) {
+	db := bbbDB(t)
+	at := time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC) // 10:00 ET
+	shas := storePuts(t, db, "DDD", at)
+	pf := storePortfolio(t, db, at.Add(-time.Minute), "0001", "8000")
+	rp := obmcp.NewReplay()
+	cs := replaySession(t, db, rp)
+	args := map[string]any{"symbols": []string{"DDD"}, "account": "roth", "kind": "acquisition_put", "snapshot": "2026-02-13"}
+
+	if o := callTool(t, cs, "recommend", args); !o.isError || !strings.Contains(o.text, "names no stored responses") {
+		t.Fatalf("an empty replay set must refuse: %+v", o)
+	}
+	rp.Set(append(append([]string{}, shas...), pf))
+	o := callTool(t, cs, "recommend", args)
+	if o.isError {
+		t.Fatalf("replayed put recommend: %s", o.text)
+	}
+	for _, want := range []string{
+		"replayed from", "nothing was fetched", "Fri 2026-02-13 10:00:03", // the last quote's own time, not the clock a year later
+		"monthly expirations 2026-03-20", "the stored get_portfolio",
+		"# roth DDD acquisition_put — spot $44.00 · buying power $8,000.00",
+		"Extrinsic peak at 2026-03-20 is $44", "★",
+	} {
+		if !strings.Contains(o.text, want) {
+			t.Errorf("output lacks %q:\n%s", want, o.text)
+		}
+	}
+	if strings.Contains(o.text, "2027") {
+		t.Errorf("the clock leaked into a replay:\n%s", o.text)
+	}
+	// The 3/13 weekly is not quoted: no contract is listed at it.
+	if strings.Contains(o.text, "2026-03-13 ") {
+		t.Errorf("a weekly was quoted:\n%s", o.text)
+	}
+
+	// No stored portfolio: the sealed snapshot's buying power stands, and the output says so.
+	rp.Set(shas)
+	o = callTool(t, cs, "recommend", args)
+	if o.isError || !strings.Contains(o.text, "the sealed snapshot (no stored get_portfolio was named)") {
+		t.Errorf("without a stored portfolio: %+v", o)
+	}
+	// Two stored portfolios: refused, not guessed at.
+	pf2 := storePortfolio(t, db, at.Add(-2*time.Minute), "0002", "9000")
+	rp.Set(append(append([]string{}, shas...), pf, pf2))
+	if o := callTool(t, cs, "recommend", args); !o.isError || !strings.Contains(o.text, "2 stored get_portfolio") {
+		t.Errorf("two portfolios: %+v", o)
+	}
+	// Without the quote body there is nothing to judge.
+	rp.Set(shas[:3])
+	if o := callTool(t, cs, "recommend", args); !o.isError {
+		t.Errorf("without the quotes: %+v", o)
+	}
+}

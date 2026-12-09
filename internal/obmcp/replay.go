@@ -27,6 +27,7 @@ import (
 	"github.com/branonm/options-book/internal/broker"
 	"github.com/branonm/options-book/internal/broker/robinhood"
 	"github.com/branonm/options-book/internal/occ"
+	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store"
 )
@@ -294,4 +295,181 @@ func (s *tools) fetchCallsStored(ctx context.Context, sym string, ny *time.Locat
 		return nil, nil, fmt.Errorf("%s: the stored quotes record no fetch time, so the quote window cannot be judged", sym)
 	}
 	return out, got, nil
+}
+
+// livePortfolioStored is livePortfolio over stored responses: the one get_portfolio the case names. The stored
+// responses carry the account only as a number in their args, so a case names the one portfolio its run used; more
+// than one is refused rather than guessed at. With none, nil is returned and the sealed snapshot's figures stand.
+func (s *tools) livePortfolioStored(ctx context.Context, dec broker.Decoder) (*broker.Balance, []fetched, error) {
+	rs, err := s.stored(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var hits []storedResp
+	for _, r := range rs {
+		if r.call == "get_portfolio" {
+			hits = append(hits, r)
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return nil, nil, nil
+	case 1:
+		bal, err := dec.Balance("get_portfolio", hits[0].body)
+		if err != nil {
+			return nil, nil, err
+		}
+		return &bal, []fetched{hits[0].fetched()}, nil
+	}
+	return nil, nil, fmt.Errorf("replay: %d stored get_portfolio responses; a case names the one its account used", len(hits))
+}
+
+// fetchPutsStored is fetchPuts over stored responses, choosing strikes with the same scan. The expiration window counts
+// from the chain's own fetch date, and the quote responses come last so the last one's time is the quotes' time.
+func (s *tools) fetchPutsStored(ctx context.Context, dec broker.Decoder, sym string, ny *time.Location, minD, maxD int, scan rules.PutScan, band rules.Band) (*fetchedPuts, error) {
+	rs, err := s.stored(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &fetchedPuts{}
+
+	// 1. The chain's expirations, kept to the monthlies.
+	var cb chainsBody
+	var chainAt time.Time
+	found := false
+	for _, r := range rs {
+		if r.call != "get_option_chains" || found {
+			continue
+		}
+		var one chainsBody
+		if json.Unmarshal(r.body, &one) != nil {
+			continue
+		}
+		for _, ch := range one.Data.Chains {
+			if ch.Symbol == sym {
+				cb, chainAt, found = one, r.at, true
+				out.got = append(out.got, r.fetched())
+				break
+			}
+		}
+	}
+	switch {
+	case !found:
+		return nil, fmt.Errorf("replay: no stored get_option_chains response for %s", sym)
+	case chainAt.IsZero():
+		return nil, fmt.Errorf("replay: the stored chain for %s records no fetch time, so the expiration window cannot be counted", sym)
+	}
+	all := expirationsInWindow(cb, sym, chainAt.In(ny), minD, maxD)
+	out.expiries = monthlies(all)
+	if len(out.expiries) == 0 {
+		return nil, fmt.Errorf("no monthly expiration %d–%d days out in the stored chain", minD, maxD)
+	}
+	if len(out.expiries) < len(all) {
+		out.notes = append(out.notes, fmt.Sprintf("%s: %d of %d expirations in the window are monthly; weeklies are not quoted.", sym, len(out.expiries), len(all)))
+	}
+	seen := map[string]bool{}
+	for _, e := range out.expiries {
+		seen[e] = true
+	}
+
+	// 2. The underlying's quote.
+	for _, r := range rs {
+		if r.call != "get_equity_quotes" || out.spot.IsPositive() {
+			continue
+		}
+		qs, err := dec.EquityQuotes("get_equity_quotes", r.body)
+		if err != nil {
+			return nil, err
+		}
+		for _, q := range qs {
+			if v, err := decimal.NewFromString(q.Last.Text); q.Symbol == sym && err == nil && v.IsPositive() {
+				out.spot = v
+				out.got = append(out.got, r.fetched())
+				break
+			}
+		}
+	}
+	if !out.spot.IsPositive() {
+		return nil, fmt.Errorf("replay: no stored get_equity_quotes response with a last price for %s", sym)
+	}
+
+	// 3. The put instruments at those expirations.
+	var insts []*snapshot.Option
+	byID := map[string]*snapshot.Option{}
+	for _, r := range rs {
+		if r.call != "get_option_instruments" {
+			continue
+		}
+		page, err := robinhood.InstrumentsPage("get_option_instruments", r.body)
+		if err != nil {
+			return nil, err
+		}
+		used := false
+		for _, in := range page {
+			if in.Symbol != sym || in.Right != "put" || !seen[in.Expiry] {
+				continue
+			}
+			if _, dup := byID[in.ID]; !dup {
+				o := &snapshot.Option{Instrument: in}
+				byID[in.ID] = o
+				insts = append(insts, o)
+				used = true
+			}
+		}
+		if used {
+			out.got = append(out.got, r.fetched())
+		}
+	}
+	if len(insts) == 0 {
+		return nil, fmt.Errorf("replay: no stored puts for %s at %s", sym, strings.Join(out.expiries, ", "))
+	}
+
+	// 4. Their quotes: every stored quote is available, and the scan asks for the strikes it would have asked for live.
+	type found1 struct {
+		q  broker.OptionQuote
+		by storedResp
+	}
+	have := map[string]found1{}
+	for _, r := range rs {
+		if r.call != "get_option_quotes" {
+			continue
+		}
+		qs, err := dec.OptionQuotes("get_option_quotes", r.body)
+		if err != nil {
+			return nil, err
+		}
+		for _, q := range qs {
+			have[q.InstrumentID] = found1{q, r}
+		}
+	}
+	usedBy := map[string]storedResp{}
+	quote := func(ids []string) error {
+		for _, id := range ids {
+			if f, ok := have[id]; ok {
+				byID[id].Quote = f.q
+				usedBy[f.by.sha] = f.by
+			}
+		}
+		return nil
+	}
+	if err := scanPuts(out, insts, sym, scan, band, quote); err != nil {
+		return nil, fmt.Errorf("replay: %w", err)
+	}
+	var qr []storedResp
+	for _, r := range usedBy {
+		qr = append(qr, r)
+	}
+	sort.SliceStable(qr, func(i, j int) bool {
+		if !qr[i].at.Equal(qr[j].at) {
+			return qr[i].at.Before(qr[j].at)
+		}
+		return qr[i].sha < qr[j].sha
+	})
+	for _, r := range qr {
+		out.got = append(out.got, r.fetched())
+	}
+	if out.got[len(out.got)-1].at.IsZero() {
+		return nil, fmt.Errorf("replay: the stored quotes for %s record no fetch time, so the quote window cannot be judged", sym)
+	}
+	return out, nil
 }
