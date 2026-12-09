@@ -63,7 +63,7 @@ func printPutRecommendation(out io.Writer, r *rules.Rules, rc *wheel.PutRecommen
 	if rc.BuyingPower != nil {
 		fmt.Fprintf(out, " · buying power %s", usd(*rc.BuyingPower))
 	}
-	if rc.SnapshotBuyingPower != nil {
+	if rc.SnapshotBuyingPower != nil && (rc.BuyingPower == nil || !rc.SnapshotBuyingPower.Equal(*rc.BuyingPower)) {
 		fmt.Fprintf(out, " (the sealed snapshot says %s; the live figure is used)", usd(*rc.SnapshotBuyingPower))
 	}
 	fmt.Fprint(out, "\n\n")

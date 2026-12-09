@@ -141,8 +141,8 @@ func (s *tools) recommendPuts(ctx context.Context, in RecommendIn) (*mcp.CallToo
 		}
 		got = append(got, f.got...)
 		notes = append(notes, f.notes...)
-		lines = append(lines, fmt.Sprintf("%s puts %d–%d DTE, monthly expirations %s, strikes $%s–$%s (±%s%% of spot $%s): %d contracts quoted.",
-			sym, minD, maxD, strings.Join(f.expiries, ", "), f.lo.StringFixed(2), f.hi.StringFixed(2), r.PutScan.StartPct.Shift(2).String()+widened(f.widened, r.PutScan), f.spot.StringFixed(2), len(f.opts)))
+		lines = append(lines, fmt.Sprintf("%s puts %d–%d DTE, monthly expirations %s, strikes $%s–$%s (%s of spot $%s): %d contracts quoted.",
+			sym, minD, maxD, strings.Join(f.expiries, ", "), f.lo.StringFixed(2), f.hi.StringFixed(2), scanText(f.widened, r.PutScan), f.spot.StringFixed(2), len(f.opts)))
 		reqs = append(reqs, wheel.PutRequest{Symbol: sym, Account: in.Account, Kind: in.Kind, Spot: f.spot, Options: f.opts, Portfolio: live})
 	}
 	quoteAt := got[len(got)-1].at
@@ -200,11 +200,13 @@ func (s *tools) recommendPuts(ctx context.Context, in RecommendIn) (*mcp.CallToo
 	return &mcp.CallToolResult{Content: text(&b)}, Result{ExitCode: code, RunID: runID}, nil
 }
 
-func widened(w bool, s *rules.PutScan) string {
-	if !w {
-		return ""
+// scanText says how wide the strike band was: ±5%, or widened from ±5% to ±10%.
+func scanText(widened bool, s *rules.PutScan) string {
+	start := "±" + s.StartPct.Shift(2).String() + "%"
+	if !widened {
+		return start
 	}
-	return ", widened to " + s.MaxPct.Shift(2).String()
+	return "widened from " + start + " to ±" + s.MaxPct.Shift(2).String() + "%"
 }
 
 // livePortfolio fetches the account's get_portfolio now: collateral is judged against it, not the sealed snapshot.

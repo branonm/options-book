@@ -108,6 +108,7 @@ const (
 	KindClearance    = "clearance below the graded minimum (Rule 11)"
 	KindDeltaAbove   = "delta above the band"
 	KindQuote        = "quote outside the trading window or stale"
+	KindCollateral   = "collateral over buying power (Hard constraint 5)"
 )
 
 func (t *Ticket) reject(f string, a ...any) { t.rejectAs("", f, a...) }
@@ -346,7 +347,7 @@ func ticketPut(t *Ticket, r *rules.Rules, a *Account, pool *Pool, bk *Book, p Pr
 	} else {
 		t.BuyingPower = dp(bp)
 		if cash.GreaterThan(bp) {
-			t.reject("needs $%s of collateral; %s buying power is $%s (Hard constraint 5)", cash.StringFixed(2), a.Name, bp.StringFixed(2))
+			t.rejectAs(KindCollateral, "needs $%s of collateral; %s buying power is $%s (Hard constraint 5)", cash.StringFixed(2), a.Name, bp.StringFixed(2))
 		}
 	}
 

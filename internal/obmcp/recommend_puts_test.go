@@ -242,3 +242,13 @@ func TestFetchPutsSaysWhenTheBandIsNeverBracketed(t *testing.T) {
 		t.Errorf("notes %v", out.notes)
 	}
 }
+
+func TestScanText(t *testing.T) {
+	s := &rules.PutScan{StartPct: dec("0.05"), MaxPct: dec("0.10")}
+	if got := scanText(false, s); got != "±5%" {
+		t.Errorf("unwidened: %q", got)
+	}
+	if got := scanText(true, s); got != "widened from ±5% to ±10%" {
+		t.Errorf("widened: %q", got)
+	}
+}
