@@ -95,6 +95,16 @@ func TestRecommendPutsReport(t *testing.T) {
 		t.Errorf("$8,700 fits in $9,000:\n%s", b.String())
 	}
 
+	// A live figure equal to the sealed one is not announced as a replacement.
+	b.Reset()
+	same := reqs("5120") // the synthetic roth's sealed buying power
+	if _, err := RecommendPuts(&b, cfg, r, at, asOf, same, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "the sealed snapshot says") {
+		t.Errorf("equal figures announced:\n%s", b.String())
+	}
+
 	// JSON carries the same recommendations and the collateral summary.
 	b.Reset()
 	if _, err := RecommendPuts(&b, cfg, r, at, asOf, reqs("8000"), true); err != nil {

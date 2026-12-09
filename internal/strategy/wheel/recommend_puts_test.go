@@ -109,6 +109,9 @@ func TestRecommendPutsUsesLiveBuyingPower(t *testing.T) {
 		t.Fatalf("sealed buying power should leave no pick: %+v", rec.Pick)
 	}
 	want(t, "buying power", *rec.BuyingPower, "1000")
+	if rec.Reasons[KindCollateral] == 0 {
+		t.Errorf("a collateral rejection should be tallied under its own kind: %v", rec.Reasons)
+	}
 	if rec.SnapshotBuyingPower != nil {
 		t.Errorf("no live figure was given, so no snapshot figure is shown separately")
 	}
