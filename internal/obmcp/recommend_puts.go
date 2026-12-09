@@ -53,8 +53,6 @@ func (s *tools) recommendPuts(ctx context.Context, in RecommendIn) (*mcp.CallToo
 	switch {
 	case bc.Cfg.Source() == alpacaBroker:
 		return nil, Result{}, fmt.Errorf("recommend pulls from Robinhood; book %s is an Alpaca book", bc.Name)
-	case s.d.Replay != nil:
-		return nil, Result{}, fmt.Errorf("recommend for puts does not run in stored-quote mode yet: it fetches the underlying's quote and a live portfolio")
 	case in.Account == "":
 		return nil, Result{}, fmt.Errorf("recommend for puts needs an account: collateral and the caps are per account")
 	case r.PutScan == nil:
@@ -97,9 +95,12 @@ func (s *tools) recommendPuts(ctx context.Context, in RecommendIn) (*mcp.CallToo
 	if err != nil {
 		return nil, Result{}, fmt.Errorf("quote window timezone: %w", err)
 	}
-	rc, _, err := s.robinhood(ctx)
-	if err != nil {
-		return nil, Result{}, err
+	replay := s.d.Replay != nil
+	var rc *rhmcp.Client
+	if !replay {
+		if rc, _, err = s.robinhood(ctx); err != nil {
+			return nil, Result{}, err
+		}
 	}
 	dec, err := snapshot.Decoder()
 	if err != nil {
@@ -107,7 +108,13 @@ func (s *tools) recommendPuts(ctx context.Context, in RecommendIn) (*mcp.CallToo
 	}
 
 	var got []fetched
-	live, lgot, err := s.livePortfolio(ctx, rc, dec, bc, in.Account)
+	var live *broker.Balance
+	var lgot []fetched
+	if replay {
+		live, lgot, err = s.livePortfolioStored(ctx, dec)
+	} else {
+		live, lgot, err = s.livePortfolio(ctx, rc, dec, bc, in.Account)
+	}
 	if err != nil {
 		return nil, Result{}, err
 	}
@@ -123,7 +130,12 @@ func (s *tools) recommendPuts(ctx context.Context, in RecommendIn) (*mcp.CallToo
 		lines []string
 	)
 	for _, sym := range syms {
-		f, err := s.fetchPuts(ctx, rc, dec, sym, s.d.Now().In(ny), minD, maxD, *r.PutScan, band)
+		var f *fetchedPuts
+		if replay {
+			f, err = s.fetchPutsStored(ctx, dec, sym, ny, minD, maxD, *r.PutScan, band)
+		} else {
+			f, err = s.fetchPuts(ctx, rc, dec, sym, s.d.Now().In(ny), minD, maxD, *r.PutScan, band)
+		}
 		if err != nil {
 			return nil, Result{}, fmt.Errorf("%s: %w", sym, err)
 		}
@@ -146,7 +158,18 @@ func (s *tools) recommendPuts(ctx context.Context, in RecommendIn) (*mcp.CallToo
 		shas = append(shas, f.sha)
 	}
 	if !in.JSON {
-		fmt.Fprintf(&b, "Quoted by Robinhood at %s (fetched by this server; %d responses stored verbatim).\n", lt.Format("Mon 2006-01-02 15:04:05 MST"), len(got))
+		how := fmt.Sprintf("fetched by this server; %d responses stored verbatim", len(got))
+		if replay {
+			how = fmt.Sprintf("replayed from %d stored responses; nothing was fetched", len(got))
+		}
+		fmt.Fprintf(&b, "Quoted by Robinhood at %s (%s).\n", lt.Format("Mon 2006-01-02 15:04:05 MST"), how)
+		bp := "a fresh get_portfolio"
+		if replay {
+			bp = "the stored get_portfolio"
+			if live == nil {
+				bp = "the sealed snapshot (no stored get_portfolio was named)"
+			}
+		}
 		for _, l := range lines {
 			fmt.Fprintln(&b, l)
 		}
@@ -154,9 +177,9 @@ func (s *tools) recommendPuts(ctx context.Context, in RecommendIn) (*mcp.CallToo
 			fmt.Fprintf(&b, "Note: %s\n", n)
 		}
 		if sealedAt != "" {
-			fmt.Fprintf(&b, "Positions and blocks: snapshot %s, the latest sealed (%s). Buying power: a fresh get_portfolio.\n", snapID, sealedAt)
+			fmt.Fprintf(&b, "Positions and blocks: snapshot %s, the latest sealed (%s). Buying power: %s.\n", snapID, sealedAt, bp)
 		} else {
-			fmt.Fprintf(&b, "Positions and blocks: snapshot %s. Buying power: a fresh get_portfolio.\n", snapID)
+			fmt.Fprintf(&b, "Positions and blocks: snapshot %s. Buying power: %s.\n", snapID, bp)
 		}
 		if !id.Date.Equal(asOf) {
 			fmt.Fprintf(&b, "Note: that snapshot is from the %s session, the quotes from %s. If anything filled since, run fetch_snapshot first.\n", id.Date.Format("2006-01-02"), asOf.Format("2006-01-02"))
@@ -366,19 +389,7 @@ func (s *tools) fetchPuts(ctx context.Context, rc *rhmcp.Client, dec broker.Deco
 	}
 
 	// 4. Quote the strikes within start_pct of spot; widen to max_pct only if the delta band is not bracketed.
-	quoted := map[string]bool{}
-	quote := func(lo, hi decimal.Decimal) error {
-		var ids []string
-		for _, o := range insts {
-			k, err := decimal.NewFromString(o.Instrument.Strike.Text)
-			if err != nil || k.LessThan(lo) || k.GreaterThan(hi) || quoted[o.Instrument.ID] {
-				continue
-			}
-			ids = append(ids, o.Instrument.ID)
-		}
-		if len(quoted)+len(ids) > recMaxContracts {
-			return fmt.Errorf("%d contracts to quote, over %d; narrow min_dte/max_dte", len(quoted)+len(ids), recMaxContracts)
-		}
+	quote := func(ids []string) error {
 		for i := 0; i < len(ids); i += recQuoteBatch {
 			batch := ids[i:min(i+recQuoteBatch, len(ids))]
 			r, err := rc.Call(ctx, "get_option_quotes", map[string]any{"instrument_ids": batch})
@@ -399,9 +410,37 @@ func (s *tools) fetchPuts(ctx context.Context, rc *rhmcp.Client, dec broker.Deco
 					o.Quote = q
 				}
 			}
-			for _, id := range batch {
-				quoted[id] = true
+		}
+		return nil
+	}
+	if err := scanPuts(out, insts, sym, scan, band, quote); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// scanPuts quotes the strikes within scan.StartPct of out.spot through quote, widens to MaxPct only if the delta band
+// is not bracketed (quoting just the strikes not yet quoted), says so in out.notes if it still is not, and sets
+// out.opts, out.lo and out.hi. Live and stored-quote mode share it, so they choose the same strikes.
+func scanPuts(out *fetchedPuts, insts []*snapshot.Option, sym string, scan rules.PutScan, band rules.Band, quote func(ids []string) error) error {
+	quoted := map[string]bool{}
+	pull := func(lo, hi decimal.Decimal) error {
+		var ids []string
+		for _, o := range insts {
+			k, err := decimal.NewFromString(o.Instrument.Strike.Text)
+			if err != nil || k.LessThan(lo) || k.GreaterThan(hi) || quoted[o.Instrument.ID] {
+				continue
 			}
+			ids = append(ids, o.Instrument.ID)
+		}
+		if len(quoted)+len(ids) > recMaxContracts {
+			return fmt.Errorf("%d contracts to quote, over %d; narrow min_dte/max_dte", len(quoted)+len(ids), recMaxContracts)
+		}
+		if err := quote(ids); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			quoted[id] = true
 		}
 		return nil
 	}
@@ -415,14 +454,14 @@ func (s *tools) fetchPuts(ctx context.Context, rc *rhmcp.Client, dec broker.Deco
 		return os
 	}
 	out.lo, out.hi = strikeBand(out.spot, scan.StartPct)
-	if err := quote(out.lo, out.hi); err != nil {
-		return nil, err
+	if err := pull(out.lo, out.hi); err != nil {
+		return err
 	}
 	if missing := unbracketed(collect(), out.expiries, band); len(missing) > 0 {
 		out.widened = true
 		out.lo, out.hi = strikeBand(out.spot, scan.MaxPct)
-		if err := quote(out.lo, out.hi); err != nil {
-			return nil, err
+		if err := pull(out.lo, out.hi); err != nil {
+			return err
 		}
 		if missing := unbracketed(collect(), out.expiries, band); len(missing) > 0 {
 			out.notes = append(out.notes, fmt.Sprintf("%s: the delta band %s–%s is not bracketed at %s even at ±%s%% of spot, so a better strike may lie outside the strikes quoted.",
@@ -431,9 +470,9 @@ func (s *tools) fetchPuts(ctx context.Context, rc *rhmcp.Client, dec broker.Deco
 	}
 	out.opts = collect()
 	if len(out.opts) == 0 {
-		return nil, fmt.Errorf("get_option_quotes returned no quotes between $%s and $%s", out.lo, out.hi)
+		return fmt.Errorf("no quotes between $%s and $%s", out.lo, out.hi)
 	}
-	return out, nil
+	return nil
 }
 
 // strikeBand is the strikes within pct of spot, whole cents.
