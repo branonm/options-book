@@ -268,6 +268,20 @@ func (p *Pool) Check(r *rules.Rules, bk *Book) (fs []Finding, passed int) {
 		return nil, 0
 	}
 	for _, c := range r.ConcentrationCaps {
+		if c.Scoped() {
+			// A scoped cap is held per account, for the listed accounts in this pool.
+			for _, a := range p.Accounts {
+				if !c.AppliesTo(a.Name) {
+					continue
+				}
+				if f, ok := capFinding(c, "account "+a.Name, a.CapShare); ok {
+					fs = append(fs, f)
+				} else {
+					passed++
+				}
+			}
+			continue
+		}
 		if f, ok := capFinding(c, "pool "+p.Name, p.CapShare); ok {
 			fs = append(fs, f)
 		} else {
@@ -315,6 +329,9 @@ func (bk *Book) Check(r *rules.Rules) Report {
 	}
 	if bk.quotes {
 		for _, c := range r.ConcentrationCaps {
+			if c.Scoped() {
+				continue // held per account, not book-wide
+			}
 			if f, ok := capFinding(c, "book-wide", bk.CapShare); ok {
 				rep.Add([]Finding{f}, 0)
 			} else {

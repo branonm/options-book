@@ -32,7 +32,10 @@ type Rules struct {
 	// ConcentrationCaps is optional: each entry caps the share of invested equity
 	// that one group of symbols may hold, per pool and book-wide. No entries, no caps.
 	ConcentrationCaps []ConcentrationCap `json:"concentration_caps"`
-	LotSize           struct {
+	// PutScan is optional so a release can precede the bucket edit that adds it; put `recommend` refuses a
+	// book without it. It sets how wide a band of strikes around spot is quoted (item 9).
+	PutScan *PutScan `json:"put_scan"`
+	LotSize struct {
 		SharesPerContract int64 `json:"shares_per_contract"`
 	} `json:"lot_size"`
 	DeltaBands struct {
@@ -119,6 +122,9 @@ func Parse(path string, b []byte) (*Rules, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := validateCaps(r.ConcentrationCaps); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := validatePutScan(r.PutScan); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	switch {
@@ -211,6 +217,37 @@ type ConcentrationCap struct {
 	Rule     int             `json:"rule"` // the the rulebook rule number; 0 when there is none
 	Symbols  []string        `json:"symbols"`
 	MaxShare decimal.Decimal `json:"max_share_of_invested_equity"`
+	// Accounts, when set, scopes the cap to those accounts: each is measured and held to the cap on
+	// its own, and there is no pool or book-wide check for this entry. Empty keeps the pool and
+	// book-wide scope, so an account with no entry has no cap.
+	Accounts []string `json:"accounts"`
+}
+
+// Scoped reports whether the cap is limited to named accounts.
+func (c ConcentrationCap) Scoped() bool { return len(c.Accounts) > 0 }
+
+// AppliesTo reports whether the cap governs the named account: every account when unscoped,
+// otherwise only those listed.
+func (c ConcentrationCap) AppliesTo(account string) bool {
+	return !c.Scoped() || slices.Contains(c.Accounts, account)
+}
+
+// PutScan bounds the strikes put `recommend` quotes: every listed strike within StartPct of spot, widened
+// to MaxPct only when the first scan does not bracket the delta band.
+type PutScan struct {
+	Rule     string          `json:"rule"`
+	StartPct decimal.Decimal `json:"start_pct"`
+	MaxPct   decimal.Decimal `json:"max_pct"`
+}
+
+func validatePutScan(s *PutScan) error {
+	switch {
+	case s == nil:
+		return nil
+	case !s.StartPct.IsPositive() || !s.MaxPct.IsPositive() || s.MaxPct.LessThan(s.StartPct) || s.MaxPct.GreaterThanOrEqual(decimal.NewFromInt(1)):
+		return fmt.Errorf("put_scan: start_pct and max_pct must be > 0, start_pct ≤ max_pct < 1")
+	}
+	return nil
 }
 
 // Has reports whether sym is in the cap's group.
@@ -241,6 +278,11 @@ func validateCaps(caps []ConcentrationCap) error {
 			return fmt.Errorf("concentration_caps[%d] (%s) needs symbols", i, c.Name)
 		case !c.MaxShare.IsPositive() || c.MaxShare.GreaterThan(decimal.NewFromInt(1)):
 			return fmt.Errorf("concentration_caps[%d] (%s): max_share_of_invested_equity must be > 0 and ≤ 1", i, c.Name)
+		}
+		for j, a := range c.Accounts {
+			if a == "" || slices.Contains(c.Accounts[:j], a) {
+				return fmt.Errorf("concentration_caps[%d] (%s): accounts must be non-empty and unique", i, c.Name)
+			}
 		}
 		seen[c.Name] = true
 	}

@@ -36,13 +36,15 @@ const (
 )
 
 type RecommendIn struct {
-	Book     string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	Snapshot string `json:"snapshot,omitempty" jsonschema:"snapshot id for positions and blocks; default the latest sealed"`
-	Symbol   string `json:"symbol" jsonschema:"the underlying, e.g. EEM"`
-	Account  string `json:"account,omitempty" jsonschema:"one account, e.g. roth; default every account with free lots of symbol"`
-	MinDTE   int    `json:"min_dte,omitempty" jsonschema:"nearest expiration to consider, in calendar days; default 14"`
-	MaxDTE   int    `json:"max_dte,omitempty" jsonschema:"furthest expiration to consider, in calendar days; default 240"`
-	JSON     bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	Book     string   `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	Snapshot string   `json:"snapshot,omitempty" jsonschema:"snapshot id for positions and blocks; default the latest sealed"`
+	Kind     string   `json:"kind,omitempty" jsonschema:"covered_call (default), acquisition_put or income_put; a put kind needs account and quotes the monthly puts"`
+	Symbol   string   `json:"symbol,omitempty" jsonschema:"the underlying, e.g. EEM"`
+	Symbols  []string `json:"symbols,omitempty" jsonschema:"puts only: several underlyings in one call, judged together against the account's buying power"`
+	Account  string   `json:"account,omitempty" jsonschema:"one account, e.g. roth; default every account with free lots of symbol (calls); required for puts"`
+	MinDTE   int      `json:"min_dte,omitempty" jsonschema:"nearest expiration to consider, in calendar days; default 14"`
+	MaxDTE   int      `json:"max_dte,omitempty" jsonschema:"furthest expiration to consider, in calendar days; default 240"`
+	JSON     bool     `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
 }
 
 func registerRecommend(server *mcp.Server, s *tools) {
@@ -52,7 +54,10 @@ func registerRecommend(server *mcp.Server, s *tools) {
 			"the calls in a DTE window and their quotes from Robinhood, stores each response verbatim, and runs every contract through the " +
 			"ticket checks (open interest, quote window, Rule 11 breakeven and graded clearance, delta band). Lists every contract that passes " +
 			"with its limit (midpoint rounded down to the tick, never below the bid), credit, breakeven after, clearance and call-away payoff; " +
-			"marks the best per expiry and a pick on the emptiest ladder rung (Rule 1). exit_code 1 means nothing passed. Places no order."},
+			"marks the best per expiry and a pick on the emptiest ladder rung (Rule 1). exit_code 1 means nothing passed. Places no order. " +
+			"With kind acquisition_put or income_put (and an account, and one or more symbols) it does the same for puts: the monthly puts in a band of strikes around spot, " +
+			"each checked as a ticket, with extrinsic and its peak per expiry (reported even when outside the delta band), limit, credit, cost if assigned, collateral and max loss, " +
+			"judged against a fresh get_portfolio rather than the sealed snapshot, with the picks' collateral totalled against buying power."},
 		expose(s.recommend))
 }
 
@@ -60,6 +65,13 @@ func (s *tools) recommend(ctx context.Context, _ *mcp.CallToolRequest, in Recomm
 	bc, err := s.bk(in.Book)
 	if err != nil {
 		return nil, Result{}, err
+	}
+	switch in.Kind {
+	case "", wheel.TradeCoveredCall:
+	case wheel.TradeAcquisitionPut, wheel.TradeIncomePut:
+		return s.recommendPuts(ctx, in)
+	default:
+		return nil, Result{}, fmt.Errorf("unknown kind %q (covered_call, acquisition_put, income_put)", in.Kind)
 	}
 	if _, err := bc.WheelRules("recommend"); err != nil {
 		return nil, Result{}, err

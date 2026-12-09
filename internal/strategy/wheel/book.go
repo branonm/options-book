@@ -304,6 +304,11 @@ func (a *Account) CapValue(c rules.ConcentrationCap) decimal.Decimal {
 	return v
 }
 
+// CapShare is the account's own cap-group value and total share value.
+func (a *Account) CapShare(c rules.ConcentrationCap) (group, total decimal.Decimal) {
+	return a.CapValue(c), a.Value()
+}
+
 // CapShare is the cap group's value and the pool's total share value.
 func (p *Pool) CapShare(c rules.ConcentrationCap) (group, total decimal.Decimal) {
 	for _, a := range p.Accounts {
@@ -408,3 +413,28 @@ func (c *ShortCall) CallAway(r *rules.Rules, bk *Book) *CallAway {
 
 // Portfolio is the account's saved get_portfolio response, or nil.
 func (a *Account) Portfolio() *broker.Balance { return a.portfolio }
+
+// SetPortfolio replaces the account's saved get_portfolio with a fresher one, so a put's collateral
+// and the pool's equity are judged against live figures, not the sealed snapshot's (item 9).
+func (a *Account) SetPortfolio(b broker.Balance) { a.portfolio = &b }
+
+// LadderAll counts open short contracts, calls and puts together, per expiration (Rule 1).
+func (bk *Book) LadderAll() []Rung {
+	m := map[string]int64{}
+	for _, a := range bk.Accounts() {
+		for _, b := range a.Blocks {
+			for _, c := range b.Calls {
+				m[c.Leg.Key.Expiry] += c.Leg.OpenQty
+			}
+		}
+		for _, p := range a.Puts {
+			m[p.Leg.Key.Expiry] += p.Leg.OpenQty
+		}
+	}
+	var out []Rung
+	for e, n := range m {
+		out = append(out, Rung{Expiry: e, Contracts: n})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Expiry < out[j].Expiry })
+	return out
+}

@@ -259,3 +259,31 @@ func TestSeveralCaps(t *testing.T) {
 		t.Errorf("rules: %q, %q (a cap with no rule number cites none)", fs[0].Rule, fs[1].Rule)
 	}
 }
+
+// A cap scoped to named accounts is held per account: the check-in reports it under "account
+// NAME", skips unlisted accounts, and raises no book-wide finding for it.
+func TestScopedCapIsPerAccount(t *testing.T) {
+	r := loadRules(t)
+	r.ConcentrationCaps = []rules.ConcentrationCap{{Name: "metals", Rule: 4, Symbols: []string{"AAA"}, MaxShare: d("0.50"), Accounts: []string{"t"}}}
+	bk, _, _ := fixture("AAA", 200, "50", "60", "1.85", 2, "2027-03-19")
+	a := bk.Pools[0].Accounts[0]
+	a.Blocks = append(a.Blocks, &Block{BlockFigures: BlockFigures{Symbol: "CCC", Shares: 100}, Price: d("40"), HasPrice: true})
+	rep := bk.Check(r)
+	var got []Finding
+	for _, f := range append(rep.Defects, rep.Alerts...) {
+		if f.Check == "concentration_cap" {
+			got = append(got, f)
+		}
+	}
+	// AAA 10,000 of 14,000 = 71.4% in the listed account; the book-wide scope is not checked.
+	if len(got) != 1 || got[0].Subject != "account t (metals)" || got[0].Actual != "71.4%" {
+		t.Fatalf("findings: %+v", got)
+	}
+	// The same account, unlisted, has no cap.
+	r.ConcentrationCaps[0].Accounts = []string{"other"}
+	for _, f := range append(bk.Check(r).Defects, bk.Check(r).Alerts...) {
+		if f.Check == "concentration_cap" {
+			t.Errorf("an unlisted account was capped: %+v", f)
+		}
+	}
+}
