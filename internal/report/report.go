@@ -186,6 +186,15 @@ func printCheckin(out io.Writer, asof string, r *rules.Rules, bk *wheel.Book, re
 
 	for _, c := range r.ConcentrationCaps {
 		fmt.Fprintf(out, "\n## Concentration: %s\n", c.Name)
+		if c.Scoped() {
+			for _, a := range bk.Accounts() {
+				if c.AppliesTo(a.Name) {
+					g, t := a.CapShare(c)
+					fmt.Fprintf(out, "  %-12s %s  (%s of %s)\n", a.Name, pct(g, t), usd(g), usd(t))
+				}
+			}
+			continue
+		}
 		for _, p := range bk.Pools {
 			g, t := p.CapShare(c)
 			fmt.Fprintf(out, "  %-12s %s  (%s of %s)\n", p.Name, pct(g, t), usd(g), usd(t))

@@ -9,6 +9,7 @@ import (
 
 	"github.com/branonm/options-book/internal/broker"
 	"github.com/branonm/options-book/internal/ledger"
+	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
 )
 
@@ -336,5 +337,24 @@ func TestTicketBelowBidPrintsTheGap(t *testing.T) {
 	}
 	if has(tk.Rejections, "below the bid") {
 		t.Errorf("a limit at the bid is not below it: %v", tk.Rejections)
+	}
+}
+
+// A scoped cap refuses a new put only in a listed account, measured on that account alone.
+func TestTicketScopedCap(t *testing.T) {
+	put := func(r *rules.Rules) *Ticket {
+		bk := ticketBook("AAA", 200, "60", "0", "50", "35000", "10000") // account "roth", 100% AAA
+		tk, _ := bk.Ticket(r, Proposal{Account: "roth", Kind: TradeAcquisitionPut, Limit: d("1.50"),
+			Option: option("BBB", "put", "85", "2026-12-18", "1.45", "1.55", "-0.40", 800, sessionQuote)})
+		return tk
+	}
+	r := loadRules(t)
+	r.ConcentrationCaps[0].Accounts = []string{"roth"}
+	if tk := put(r); tk.Accepted || !has(tk.Rejections, "account roth is") {
+		t.Errorf("listed account over cap: %v", tk.Rejections)
+	}
+	r.ConcentrationCaps[0].Accounts = []string{"taxable"}
+	if tk := put(r); has(tk.Rejections, "puts here") {
+		t.Errorf("unlisted account refused for concentration: %v", tk.Rejections)
 	}
 }

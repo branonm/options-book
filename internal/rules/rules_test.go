@@ -4,8 +4,11 @@ import (
 	"github.com/branonm/options-book/internal/layout"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/shopspring/decimal"
 )
 
 func TestRepoRulesLoad(t *testing.T) {
@@ -50,6 +53,16 @@ func TestConcentrationCaps(t *testing.T) {
 	if got := r.CapsFor("DDD"); len(got) != 0 {
 		t.Errorf("DDD caps = %+v", got)
 	}
+	sc, err := with(`[{"name": "metals", "rule": 4, "symbols": ["SLV", "GDX"], "max_share_of_invested_equity": "0.50", "accounts": ["roth"]}]`)
+	if err != nil || !sc.ConcentrationCaps[0].Scoped() {
+		t.Fatalf("scoped cap: %v", err)
+	}
+	if c := sc.ConcentrationCaps[0]; !c.AppliesTo("roth") || c.AppliesTo("taxable") {
+		t.Errorf("scope: roth %v, taxable %v", c.AppliesTo("roth"), c.AppliesTo("taxable"))
+	}
+	if r.ConcentrationCaps[0].Scoped() || !r.ConcentrationCaps[0].AppliesTo("anything") {
+		t.Errorf("a cap with no accounts applies to every account")
+	}
 	if r, err := with(`[]`); err != nil || len(r.ConcentrationCaps) != 0 {
 		t.Errorf("an empty list means no caps: %v", err)
 	}
@@ -60,6 +73,8 @@ func TestConcentrationCaps(t *testing.T) {
 		"no max share":   `[{"name": "a", "symbols": ["AAA"]}]`,
 		"zero max share": `[{"name": "a", "symbols": ["AAA"], "max_share_of_invested_equity": "0"}]`,
 		"over 100%":      `[{"name": "a", "symbols": ["AAA"], "max_share_of_invested_equity": "1.5"}]`,
+		"empty account":  `[{"name": "a", "symbols": ["AAA"], "max_share_of_invested_equity": "0.5", "accounts": [""]}]`,
+		"repeat account": `[{"name": "a", "symbols": ["AAA"], "max_share_of_invested_equity": "0.5", "accounts": ["roth", "roth"]}]`,
 	} {
 		if _, err := with(caps); err == nil {
 			t.Errorf("%s: Load accepted it", name)
@@ -88,5 +103,35 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		if _, err := Load(p); err == nil {
 			t.Errorf("%s: Load accepted it", name)
 		}
+	}
+}
+
+// put_scan is optional; when present it must be a sensible band.
+func TestPutScan(t *testing.T) {
+	good, err := os.ReadFile(filepath.Join("..", "..", "testdata", "synthetic", filepath.FromSlash(layout.RulesFile(layout.DefaultBook))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Parse("rules.json", good)
+	if err != nil || r.PutScan == nil || !r.PutScan.StartPct.Equal(decimal.RequireFromString("0.05")) || !r.PutScan.MaxPct.Equal(decimal.RequireFromString("0.10")) {
+		t.Fatalf("synthetic put_scan: %+v %v", r.PutScan, err)
+	}
+	swap := func(body string) error {
+		text := strings.Replace(string(good), `"start_pct": "0.05",`, `"start_pct": "`+body+`",`, 1)
+		_, err := Parse("rules.json", []byte(text))
+		return err
+	}
+	for name, start := range map[string]string{"zero": "0", "over the max": "0.20", "negative": "-0.05"} {
+		if swap(start) == nil {
+			t.Errorf("%s start_pct accepted", name)
+		}
+	}
+	if err := swap("0.10"); err != nil {
+		t.Errorf("start equal to max is fine: %v", err)
+	}
+	// Absent, the section is simply off: a release may precede the bucket edit that adds it.
+	text := regexp.MustCompile(`(?s)"put_scan": \{.*?\},\n`).ReplaceAllString(string(good), "")
+	if r, err := Parse("rules.json", []byte(text)); err != nil || r.PutScan != nil {
+		t.Errorf("without put_scan: %v %+v", err, r)
 	}
 }

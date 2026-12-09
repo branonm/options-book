@@ -353,10 +353,17 @@ func ticketPut(t *Ticket, r *rules.Rules, a *Account, pool *Pool, bk *Book, p Pr
 	// Concentration caps: no new puts in a group's symbols in a pool over its cap.
 	if bk.quotes {
 		for _, c := range r.CapsFor(t.Symbol) {
-			g, tot := pool.CapShare(c)
+			if !c.AppliesTo(a.Name) {
+				continue
+			}
+			scope, share := "pool "+pool.Name, pool.CapShare
+			if c.Scoped() {
+				scope, share = "account "+a.Name, a.CapShare
+			}
+			g, tot := share(c)
 			if tot.IsPositive() && g.Div(tot).GreaterThan(c.MaxShare) {
-				t.reject("pool %s is %s%% %s, over the %s%% cap: no %s puts here%s",
-					pool.Name, pct(g.Div(tot)), c.Name, pct(c.MaxShare), t.Symbol, capRule(c))
+				t.reject("%s is %s%% %s, over the %s%% cap: no %s puts here%s",
+					scope, pct(g.Div(tot)), c.Name, pct(c.MaxShare), t.Symbol, capRule(c))
 			}
 		}
 	}
@@ -372,7 +379,7 @@ func ticketPut(t *Ticket, r *rules.Rules, a *Account, pool *Pool, bk *Book, p Pr
 	}
 	switch {
 	case t.Delta.GreaterThan(band.Max):
-		t.reject("delta %s is above the %s–%s band (%s)", t.Delta.StringFixed(3), band.Min, band.Max, band.Rule)
+		t.rejectAs(KindDeltaAbove, "delta %s is above the %s–%s band (%s)", t.Delta.StringFixed(3), band.Min, band.Max, band.Rule)
 	case t.Delta.LessThan(band.Min):
 		t.warn("delta %s is below the %s–%s band (%s)", t.Delta.StringFixed(3), band.Min, band.Max, band.Rule)
 	}

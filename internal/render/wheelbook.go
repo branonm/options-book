@@ -258,14 +258,25 @@ func breakevens(p printer, bk *wheel.Book) {
 func concentration(p printer, bk *wheel.Book, r *rules.Rules) {
 	for _, c := range r.ConcentrationCaps {
 		var rows [][]string
-		for _, pl := range bk.Pools {
-			g, t := pl.CapShare(c)
-			rows = append(rows, []string{pl.Name, format.USD0(g), format.USD0(t), share(g, t, c)})
+		first := "Pool"
+		if c.Scoped() {
+			first = "Account"
+			for _, a := range bk.Accounts() {
+				if c.AppliesTo(a.Name) {
+					g, t := a.CapShare(c)
+					rows = append(rows, []string{a.Name, format.USD0(g), format.USD0(t), share(g, t, c)})
+				}
+			}
+		} else {
+			for _, pl := range bk.Pools {
+				g, t := pl.CapShare(c)
+				rows = append(rows, []string{pl.Name, format.USD0(g), format.USD0(t), share(g, t, c)})
+			}
+			g, t := bk.CapShare(c)
+			rows = append(rows, []string{"**book**", format.USD0(g), format.USD0(t), share(g, t, c)})
 		}
-		g, t := bk.CapShare(c)
-		rows = append(rows, []string{"**book**", format.USD0(g), format.USD0(t), share(g, t, c)})
 		p("## Concentration%s — %s = %s\n\n", capRule(c), c.Name, strings.Join(c.Symbols, " + "))
-		table(p, []string{"Pool", capTitle(c.Name), "Share value", capTitle(c.Name) + " share"}, rows)
+		table(p, []string{first, capTitle(c.Name), "Share value", capTitle(c.Name) + " share"}, rows)
 	}
 }
 

@@ -60,6 +60,13 @@
     "deep_min": "0.01"
   },
 
+  "put_scan": {
+    "rule": "Rule 8",
+    "start_pct": "0.05",
+    "max_pct": "0.10",
+    "confirmed": "synthetic", "interpretation": "Put recommend quotes every listed strike within start_pct of spot, and widens to max_pct only if the delta band is not bracketed."
+  },
+
   "min_open_interest": {
     "rule": "Hard constraint 6",
     "value": 50,
