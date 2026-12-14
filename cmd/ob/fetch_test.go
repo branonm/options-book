@@ -196,7 +196,7 @@ func fetchSession(t *testing.T, fsys fs.FS, from string) (*mcp.ClientSession, st
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 
-	fetchNow = time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC) // 10:00 ET on 2/13
+	fetchNow = time.Date(2026, 2, 13, 14, 0, 0, 0, time.UTC) // 09:00 ET on 2/13, before the open: the snapshot ids are date-only
 	clock := func() time.Time { return fetchNow }
 	v := cred.NewMemVault()
 	sec, _ := json.Marshal(cred.RobinhoodSecret{
@@ -404,6 +404,8 @@ func TestRHRead(t *testing.T) {
 func TestTicketByContract(t *testing.T) {
 	ctx := context.Background()
 	cs, db, _ := fetchSession(t, repoAt(t, "2026-02-13", nil), "2026-02-13")
+	// No snapshot is opened here, and a ticket's quote must be fetched after 09:40 ET (Hard constraint 7).
+	fetchNow = time.Date(2026, 2, 13, 15, 0, 0, 0, time.UTC) // 10:00 ET
 	args := map[string]any{"contract": "BBB   260320C00085000", "account": "roth", "kind": "covered_call", "limit": "1.25", "snapshot": "2026-02-13"}
 	out := callTool(t, cs, "ticket", args)
 	if out.isError {

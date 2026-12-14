@@ -20,7 +20,7 @@ func TestEmptyLogHasPositionZero(t *testing.T) {
 
 func emptyLogPosition(t *testing.T, db DB) {
 	ctx := context.Background()
-	t0 := time.Date(2026, 11, 18, 15, 0, 0, 0, time.UTC)
+	t0 := time.Date(2026, 11, 18, 13, 0, 0, 0, time.UTC)
 	const acct = "paper"
 	pull := func(snap, page, body string, at time.Time, full bool) {
 		t.Helper()
@@ -71,13 +71,13 @@ func emptyLogPosition(t *testing.T, db DB) {
 	if d["seq"] != int64(0) || d["chain_hash"] != "" || d["prefix_sha256"] != sum(nil) {
 		t.Errorf("empty position = %v, want seq 0, the chain's seed \"\", and the hash of no lines", d)
 	}
-	if got := observed(); got != "2026-11-18T15:00:00Z" {
+	if got := observed(); got != "2026-11-18T13:00:00Z" {
 		t.Errorf("last observed after the empty pull = %q", got)
 	}
 
 	// A second quiet pull is incremental, and a stale one is refused.
 	pull("2026-11-19", "window_p1", `[]`, t0.Add(24*time.Hour), false)
-	if got := observed(); got != "2026-11-19T15:00:00Z" {
+	if got := observed(); got != "2026-11-19T13:00:00Z" {
 		t.Errorf("last observed after a second quiet pull = %q", got)
 	}
 	if err := OpenSnapshot(ctx, db, "2026-11-20", "", t0); err != nil {
@@ -90,7 +90,7 @@ func emptyLogPosition(t *testing.T, db DB) {
 	src, _ := Open(ctx, db)
 	_, err := AddHistory(ctx, db, src, HistoryAdd{Snapshot: "2026-11-20", Account: acct, ObservedAt: t0, CreatedSince: t0.AddDate(0, 0, -1),
 		Pulls: [][]string{{"window_p1"}}, Broker: "alpaca"})
-	if err == nil || !strings.Contains(err.Error(), "not after the log's last observation 2026-11-19T15:00:00Z") {
+	if err == nil || !strings.Contains(err.Error(), "not after the log's last observation 2026-11-19T13:00:00Z") {
 		t.Errorf("a pull observed before the last quiet pull: err = %v", err)
 	}
 

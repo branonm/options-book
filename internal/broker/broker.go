@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/shopspring/decimal"
 )
@@ -190,6 +191,22 @@ type Instrument struct {
 type RealizedPnL struct {
 	Window string // YYYY-MM-DD..YYYY-MM-DD
 	Total  Num
+}
+
+// Bounds returns the window's first and last day. It is the one reader of the
+// window form: reconcile calls it, and ingest calls it so a response that
+// reconcile could never read (an all-time pull, window "all") is refused
+// before it is stored.
+func (p RealizedPnL) Bounds() (from, to string, err error) {
+	from, to, ok := strings.Cut(p.Window, "..")
+	if ok && len(from) == 10 && len(to) == 10 {
+		if _, e1 := time.Parse("2006-01-02", from); e1 == nil {
+			if _, e2 := time.Parse("2006-01-02", to); e2 == nil {
+				return from, to, nil
+			}
+		}
+	}
+	return "", "", fmt.Errorf("window %q is not YYYY-MM-DD..YYYY-MM-DD; pull get_realized_pnl with asset_classes=[option] and an explicit start_date and end_date, not span \"all\"", p.Window)
 }
 
 // Bar is one period's bar.
