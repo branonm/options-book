@@ -158,7 +158,7 @@ func Register(server *mcp.Server, d *Deps) {
 		expose(s.ledger))
 	mcp.AddTool(server, &mcp.Tool{Name: "ticket", Annotations: audited,
 		Description: "Build a ticket for a proposed trade (covered_call, acquisition_put or income_put) against a contract whose quote and instrument are stored in the snapshot, or a rejection with reasons. exit_code 1 means rejected. Places no order. Same output as `ob ticket`."},
-		expose(s.ticket))
+		expose(gated(s, func(in TicketIn) ([]string, bool) { return []string{in.Snapshot}, in.IncludeWithdrawn }, s.ticket)))
 	mcp.AddTool(server, &mcp.Tool{Name: "diff", Annotations: audited,
 		Description: "What changed between two snapshots: fills, new and cancelled orders, legs opened and closed, realized premium, breakevens, findings resolved and new. Same output as `ob diff`."},
 		expose(s.diff))
@@ -170,11 +170,12 @@ func Register(server *mcp.Server, d *Deps) {
 		expose(s.listSnapshots))
 	mcp.AddTool(server, &mcp.Tool{Name: "get_snapshot", Annotations: ro,
 		Description: "One snapshot's files with sizes and sha256 and its seal state; name files in raw (e.g. roth/portfolio.json) to get their stored bytes verbatim. Same output as `ob db show`."},
-		expose(s.getSnapshot))
+		expose(gated(s, func(in GetSnapshotIn) ([]string, bool) { return []string{in.Snapshot}, in.IncludeWithdrawn }, s.getSnapshot)))
 	mcp.AddTool(server, &mcp.Tool{Name: "verify", Annotations: ro,
 		Description: "Re-check the whole store: every body's sha256, both order-log hash chains, every position and seal, and that export → import → export is byte-identical. Same output as `ob db verify`."},
 		expose(s.verify))
 	registerWrites(server, s)
+	registerCorrections(server, s)
 	if d.Replay != nil && d.Vault != nil {
 		panic("obmcp: Deps.Replay and Deps.Vault are exclusive: a replaying server holds no credentials")
 	}
@@ -287,10 +288,11 @@ func (s *tools) figures(ctx context.Context, tool string, args any, bk *BookConf
 }
 
 type SnapshotIn struct {
-	Book     string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	Snapshot string `json:"snapshot" jsonschema:"snapshot id, e.g. 2026-11-16 or 2026-11-13T1151"`
-	AsOf     string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
-	JSON     bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text, as the CLI's --json"`
+	Book             string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	Snapshot         string `json:"snapshot" jsonschema:"snapshot id, e.g. 2026-11-16 or 2026-11-13T1151"`
+	AsOf             string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
+	JSON             bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text, as the CLI's --json"`
+	IncludeWithdrawn bool   `json:"include_withdrawn,omitempty" jsonschema:"run on a withdrawn snapshot anyway, with a WITHDRAWN header first; by default a withdrawn snapshot is refused"`
 }
 
 func (s *tools) checkin(ctx context.Context, _ *mcp.CallToolRequest, in SnapshotIn) (*mcp.CallToolResult, Result, error) {
@@ -299,18 +301,23 @@ func (s *tools) checkin(ctx context.Context, _ *mcp.CallToolRequest, in Snapshot
 		return nil, Result{}, err
 	}
 	return s.figures(ctx, "checkin", in, bk, in.Snapshot, func(w io.Writer, src *store.Source) (int, error) {
-		at, asOf, err := s.dated(src, in.Snapshot, in.AsOf)
+		at, asOf, err := s.datedW(w, src, in.Snapshot, in.AsOf, in.IncludeWithdrawn)
 		if err != nil {
 			return 0, err
 		}
-		return report.Checkin(w, bk.Cfg, bk.StrategyRules(), at, asOf, in.JSON)
+		code, err := report.Checkin(w, bk.Cfg, bk.StrategyRules(), at, asOf, in.JSON)
+		if err == nil && !in.JSON {
+			io.WriteString(w, checkinCorrections(src, in.Snapshot))
+		}
+		return code, err
 	})
 }
 
 type BookIn struct {
-	Book     string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	Snapshot string `json:"snapshot" jsonschema:"snapshot id, e.g. 2026-11-16"`
-	AsOf     string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
+	Book             string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	Snapshot         string `json:"snapshot" jsonschema:"snapshot id, e.g. 2026-11-16"`
+	AsOf             string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
+	IncludeWithdrawn bool   `json:"include_withdrawn,omitempty" jsonschema:"run on a withdrawn snapshot anyway, with a WITHDRAWN header first; by default a withdrawn snapshot is refused"`
 }
 
 func (s *tools) book(ctx context.Context, _ *mcp.CallToolRequest, in BookIn) (*mcp.CallToolResult, Result, error) {
@@ -319,7 +326,7 @@ func (s *tools) book(ctx context.Context, _ *mcp.CallToolRequest, in BookIn) (*m
 		return nil, Result{}, err
 	}
 	return s.figures(ctx, "book", in, bk, in.Snapshot, func(w io.Writer, src *store.Source) (int, error) {
-		at, asOf, err := s.dated(src, in.Snapshot, in.AsOf)
+		at, asOf, err := s.datedW(w, src, in.Snapshot, in.AsOf, in.IncludeWithdrawn)
 		if err != nil {
 			return 0, err
 		}
@@ -328,11 +335,12 @@ func (s *tools) book(ctx context.Context, _ *mcp.CallToolRequest, in BookIn) (*m
 }
 
 type LedgerIn struct {
-	Book     string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	Snapshot string `json:"snapshot" jsonschema:"snapshot id, e.g. 2026-11-16"`
-	Account  string `json:"account,omitempty" jsonschema:"one account (e.g. roth); default all"`
-	AsOf     string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
-	JSON     bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	Book             string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	Snapshot         string `json:"snapshot" jsonschema:"snapshot id, e.g. 2026-11-16"`
+	Account          string `json:"account,omitempty" jsonschema:"one account (e.g. roth); default all"`
+	AsOf             string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
+	JSON             bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	IncludeWithdrawn bool   `json:"include_withdrawn,omitempty" jsonschema:"run on a withdrawn snapshot anyway, with a WITHDRAWN header first; by default a withdrawn snapshot is refused"`
 }
 
 func (s *tools) ledger(ctx context.Context, _ *mcp.CallToolRequest, in LedgerIn) (*mcp.CallToolResult, Result, error) {
@@ -341,7 +349,7 @@ func (s *tools) ledger(ctx context.Context, _ *mcp.CallToolRequest, in LedgerIn)
 		return nil, Result{}, err
 	}
 	return s.figures(ctx, "ledger", in, bk, in.Snapshot, func(w io.Writer, src *store.Source) (int, error) {
-		at, asOf, err := s.dated(src, in.Snapshot, in.AsOf)
+		at, asOf, err := s.datedW(w, src, in.Snapshot, in.AsOf, in.IncludeWithdrawn)
 		if err != nil {
 			return 0, err
 		}
@@ -350,18 +358,19 @@ func (s *tools) ledger(ctx context.Context, _ *mcp.CallToolRequest, in LedgerIn)
 }
 
 type TicketIn struct {
-	Book         string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	Snapshot     string `json:"snapshot,omitempty" jsonschema:"snapshot id for positions and blocks; with option, it also holds the contract's stored quote and instrument. With contract, default the latest sealed snapshot"`
-	Account      string `json:"account" jsonschema:"account name, e.g. roth"`
-	Kind         string `json:"kind" jsonschema:"covered_call, acquisition_put or income_put; for a spreads book, credit_spread (contract is the short leg, long_contract the long leg, limit the net credit per share)"`
-	Contract     string `json:"contract,omitempty" jsonschema:"OCC symbol, e.g. AAA   270115C00076000: the server fetches the contract and its quote from Robinhood itself"`
-	LongContract string `json:"long_contract,omitempty" jsonschema:"credit_spread only: the long leg, as an OCC symbol"`
-	LossTrigger  string `json:"loss_trigger,omitempty" jsonschema:"credit_spread only: a loss trigger (cost to close, per share) to record instead of the default multiple of the credit"`
-	Option       string `json:"option,omitempty" jsonschema:"instead of contract: an option instrument id stored under the snapshot's options/"`
-	Limit        string `json:"limit" jsonschema:"limit price per share, decimal string, e.g. 0.80"`
-	Qty          int64  `json:"qty,omitempty" jsonschema:"contracts; default every free lot for a call, 1 for a put"`
-	AsOf         string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
-	JSON         bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	Book             string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	Snapshot         string `json:"snapshot,omitempty" jsonschema:"snapshot id for positions and blocks; with option, it also holds the contract's stored quote and instrument. With contract, default the latest sealed snapshot"`
+	Account          string `json:"account" jsonschema:"account name, e.g. roth"`
+	Kind             string `json:"kind" jsonschema:"covered_call, acquisition_put or income_put; for a spreads book, credit_spread (contract is the short leg, long_contract the long leg, limit the net credit per share)"`
+	Contract         string `json:"contract,omitempty" jsonschema:"OCC symbol, e.g. AAA   270115C00076000: the server fetches the contract and its quote from Robinhood itself"`
+	LongContract     string `json:"long_contract,omitempty" jsonschema:"credit_spread only: the long leg, as an OCC symbol"`
+	LossTrigger      string `json:"loss_trigger,omitempty" jsonschema:"credit_spread only: a loss trigger (cost to close, per share) to record instead of the default multiple of the credit"`
+	Option           string `json:"option,omitempty" jsonschema:"instead of contract: an option instrument id stored under the snapshot's options/"`
+	Limit            string `json:"limit" jsonschema:"limit price per share, decimal string, e.g. 0.80"`
+	Qty              int64  `json:"qty,omitempty" jsonschema:"contracts; default every free lot for a call, 1 for a put"`
+	AsOf             string `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
+	JSON             bool   `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	IncludeWithdrawn bool   `json:"include_withdrawn,omitempty" jsonschema:"run on a withdrawn snapshot anyway, with a WITHDRAWN header first; by default a withdrawn snapshot is refused"`
 }
 
 func (s *tools) ticket(ctx context.Context, _ *mcp.CallToolRequest, in TicketIn) (*mcp.CallToolResult, Result, error) {
@@ -382,7 +391,7 @@ func (s *tools) ticket(ctx context.Context, _ *mcp.CallToolRequest, in TicketIn)
 		return nil, Result{}, err
 	}
 	return s.figures(ctx, "ticket", in, bk, in.Snapshot, func(w io.Writer, src *store.Source) (int, error) {
-		at, asOf, err := s.dated(src, in.Snapshot, in.AsOf)
+		at, asOf, err := s.datedW(w, src, in.Snapshot, in.AsOf, in.IncludeWithdrawn)
 		if err != nil {
 			return 0, err
 		}
@@ -392,9 +401,10 @@ func (s *tools) ticket(ctx context.Context, _ *mcp.CallToolRequest, in TicketIn)
 }
 
 type DiffIn struct {
-	Book string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	From string `json:"from" jsonschema:"earlier snapshot id"`
-	To   string `json:"to" jsonschema:"later snapshot id"`
+	Book             string `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	From             string `json:"from" jsonschema:"earlier snapshot id"`
+	To               string `json:"to" jsonschema:"later snapshot id"`
+	IncludeWithdrawn bool   `json:"include_withdrawn,omitempty" jsonschema:"run on a withdrawn snapshot anyway, with a WITHDRAWN header first; by default a withdrawn snapshot is refused"`
 }
 
 func (s *tools) diff(ctx context.Context, _ *mcp.CallToolRequest, in DiffIn) (*mcp.CallToolResult, Result, error) {
@@ -406,6 +416,11 @@ func (s *tools) diff(ctx context.Context, _ *mcp.CallToolRequest, in DiffIn) (*m
 		if err := report.CheckOrder(in.From, in.To); err != nil {
 			return 0, err
 		}
+		hdr, err := gate(src, in.IncludeWithdrawn, in.From, in.To)
+		if err != nil {
+			return 0, err
+		}
+		io.WriteString(w, hdr)
 		a, err := s.at(src, in.From)
 		if err != nil {
 			return 0, err
@@ -419,11 +434,12 @@ func (s *tools) diff(ctx context.Context, _ *mcp.CallToolRequest, in DiffIn) (*m
 }
 
 type ReconcileIn struct {
-	Book     string   `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	Snapshot string   `json:"snapshot" jsonschema:"snapshot id whose stored get_realized_pnl responses to reconcile against"`
-	Accounts []string `json:"accounts,omitempty" jsonschema:"accounts to reconcile, in order; default every configured account with a stored response"`
-	AsOf     string   `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
-	JSON     bool     `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	Book             string   `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	Snapshot         string   `json:"snapshot" jsonschema:"snapshot id whose stored get_realized_pnl responses to reconcile against"`
+	Accounts         []string `json:"accounts,omitempty" jsonschema:"accounts to reconcile, in order; default every configured account with a stored response"`
+	AsOf             string   `json:"asof,omitempty" jsonschema:"as-of date YYYY-MM-DD; default the snapshot id's session date"`
+	JSON             bool     `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	IncludeWithdrawn bool     `json:"include_withdrawn,omitempty" jsonschema:"run on a withdrawn snapshot anyway, with a WITHDRAWN header first; by default a withdrawn snapshot is refused"`
 }
 
 // PnLPath is where a snapshot's realized-P&L response sits in the repo layout.
@@ -446,7 +462,7 @@ func (s *tools) reconcile(ctx context.Context, _ *mcp.CallToolRequest, in Reconc
 		return nil, Result{}, err
 	}
 	return s.figures(ctx, "reconcile", in, bk, in.Snapshot, func(w io.Writer, src *store.Source) (int, error) {
-		at, asOf, err := s.dated(src, in.Snapshot, in.AsOf)
+		at, asOf, err := s.datedW(w, src, in.Snapshot, in.AsOf, in.IncludeWithdrawn)
 		if err != nil {
 			return 0, err
 		}
@@ -491,15 +507,16 @@ func (s *tools) listSnapshots(ctx context.Context, _ *mcp.CallToolRequest, _ NoI
 		return nil, Result{}, err
 	}
 	var b bytes.Buffer
-	if err := report.ListSnapshots(&b, src.FS, src.Snapshots); err != nil {
+	if err := report.ListSnapshotsStatus(&b, src.FS, src.Snapshots, statuses(src)); err != nil {
 		return nil, Result{}, err
 	}
 	return &mcp.CallToolResult{Content: text(&b)}, Result{}, nil
 }
 
 type GetSnapshotIn struct {
-	Snapshot string   `json:"snapshot" jsonschema:"snapshot id"`
-	Raw      []string `json:"raw,omitempty" jsonschema:"files to return verbatim, relative to the snapshot, e.g. roth/portfolio.json"`
+	Snapshot         string   `json:"snapshot" jsonschema:"snapshot id"`
+	Raw              []string `json:"raw,omitempty" jsonschema:"files to return verbatim, relative to the snapshot, e.g. roth/portfolio.json"`
+	IncludeWithdrawn bool     `json:"include_withdrawn,omitempty" jsonschema:"run on a withdrawn snapshot anyway, with a WITHDRAWN header first; by default a withdrawn snapshot is refused"`
 }
 
 func (s *tools) getSnapshot(ctx context.Context, _ *mcp.CallToolRequest, in GetSnapshotIn) (*mcp.CallToolResult, Result, error) {
@@ -515,6 +532,7 @@ func (s *tools) getSnapshot(ctx context.Context, _ *mcp.CallToolRequest, in GetS
 	if err := report.GetSnapshot(&b, at, in.Raw); err != nil {
 		return nil, Result{}, err
 	}
+	b.WriteString(errataText(src, in.Snapshot, b.String()))
 	return &mcp.CallToolResult{Content: text(&b)}, Result{}, nil
 }
 

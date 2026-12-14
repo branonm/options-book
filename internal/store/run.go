@@ -72,6 +72,10 @@ func SHA256(b []byte) string { return sum(b) }
 // Summary is the one-line result `ob db verify` prints and the verify tool
 // returns, so the two are byte-identical.
 func (r *VerifyReport) Summary(spec string) string {
-	return fmt.Sprintf("Verified %s: %d snapshots (%d sealed), %d bodies, %d order versions, every hash, chain and seal; export → import → export is byte-identical (%d bytes).\n",
-		spec, r.Snapshots, r.Sealed, r.Bodies, r.OrderVersions, r.ExportBytes)
+	corr := ""
+	if r.Corrections > 0 { // absent with none, so the line is unchanged until the first correction
+		corr = fmt.Sprintf(", %d corrections", r.Corrections)
+	}
+	return fmt.Sprintf("Verified %s: %d snapshots (%d sealed), %d bodies, %d order versions%s, every hash, chain and seal; export → import → export is byte-identical (%d bytes).\n",
+		spec, r.Snapshots, r.Sealed, r.Bodies, r.OrderVersions, corr, r.ExportBytes)
 }

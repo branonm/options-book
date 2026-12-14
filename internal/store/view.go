@@ -30,6 +30,8 @@ import (
 type Source struct {
 	FS        fs.FS
 	Snapshots []string // ids, sorted
+	// Corrections is the verified correction chain and the state it implies (never nil).
+	Corrections *Corrections
 }
 
 // At is the snapshot.At for one snapshot id.
@@ -41,7 +43,7 @@ func Open(ctx context.Context, db DB) (*Source, error) {
 	if err := r.load(); err != nil {
 		return nil, err
 	}
-	return &Source{FS: r.files, Snapshots: r.snaps}, nil
+	return &Source{FS: r.files, Snapshots: r.snaps, Corrections: r.corr}, nil
 }
 
 type reader struct {
@@ -49,6 +51,7 @@ type reader struct {
 	db     DB
 	files  fstest.MapFS
 	snaps  []string
+	corr   *Corrections
 	bodies map[string]Doc
 	chains map[string][]string // account → row hash per seq
 	lines  map[string][][]byte // account → log lines
@@ -65,6 +68,9 @@ func (r *reader) load() error {
 		return err
 	}
 	if err := r.loadTickets(); err != nil {
+		return err
+	}
+	if r.corr, err = LoadCorrections(r.ctx, r.db); err != nil {
 		return err
 	}
 	if err := r.loadExpirations(); err != nil {

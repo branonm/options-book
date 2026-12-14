@@ -23,6 +23,7 @@ import (
 	"github.com/branonm/options-book/internal/ragsrc"
 	"github.com/branonm/options-book/internal/report"
 	"github.com/branonm/options-book/internal/snapshot"
+	"github.com/branonm/options-book/internal/store"
 )
 
 // storageClient is an http.Client for Cloud Storage with read-only scope and the
@@ -73,6 +74,7 @@ func (f corpusFlags) load(ctx context.Context) (rag.Loaded, error) {
 	}
 	if f.checkinSource != "" {
 		o.Checkins = &checkinMaker{source: f.checkinSource, book: f.book}
+		o.Corrections = correctionMaker{source: f.checkinSource}
 	}
 	return rag.Load(ctx, manifest, o)
 }
@@ -155,6 +157,24 @@ func (m *checkinMaker) Checkins(ctx context.Context, snapshots []string) ([]rag.
 	}
 	sort.Strings(skipped)
 	return out, skipped, nil
+}
+
+// correctionMaker makes the "corrections" source from a store: one dated log entry per
+// correction. A files source has none.
+type correctionMaker struct{ source string }
+
+func (m correctionMaker) Corrections(context.Context) (rag.Source, bool, error) {
+	if m.source == "files" {
+		return rag.Source{}, false, nil
+	}
+	s, err := openSource(m.source)
+	if err != nil {
+		return rag.Source{}, false, err
+	}
+	if len(s.Corrections.Rows) == 0 {
+		return rag.Source{}, false, nil
+	}
+	return rag.NewSource("corrections", rag.KindLog, "", []byte(store.CorrectionsText(s.Corrections.Rows))), true, nil
 }
 
 // snapshots is the layout to read snapshots from and the ids in it.

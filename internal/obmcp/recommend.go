@@ -36,15 +36,16 @@ const (
 )
 
 type RecommendIn struct {
-	Book     string   `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
-	Snapshot string   `json:"snapshot,omitempty" jsonschema:"snapshot id for positions and blocks; default the latest sealed"`
-	Kind     string   `json:"kind,omitempty" jsonschema:"covered_call (default), acquisition_put or income_put; a put kind needs account and quotes the monthly puts"`
-	Symbol   string   `json:"symbol,omitempty" jsonschema:"the underlying, e.g. EEM"`
-	Symbols  []string `json:"symbols,omitempty" jsonschema:"puts only: several underlyings in one call, judged together against the account's buying power"`
-	Account  string   `json:"account,omitempty" jsonschema:"one account, e.g. roth; default every account with free lots of symbol (calls); required for puts"`
-	MinDTE   int      `json:"min_dte,omitempty" jsonschema:"nearest expiration to consider, in calendar days; default 14"`
-	MaxDTE   int      `json:"max_dte,omitempty" jsonschema:"furthest expiration to consider, in calendar days; default 240"`
-	JSON     bool     `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	Book             string   `json:"book,omitempty" jsonschema:"the book to run, e.g. ira-wheel; default ira-wheel"`
+	Snapshot         string   `json:"snapshot,omitempty" jsonschema:"snapshot id for positions and blocks; default the latest sealed"`
+	Kind             string   `json:"kind,omitempty" jsonschema:"covered_call (default), acquisition_put or income_put; a put kind needs account and quotes the monthly puts"`
+	Symbol           string   `json:"symbol,omitempty" jsonschema:"the underlying, e.g. EEM"`
+	Symbols          []string `json:"symbols,omitempty" jsonschema:"puts only: several underlyings in one call, judged together against the account's buying power"`
+	Account          string   `json:"account,omitempty" jsonschema:"one account, e.g. roth; default every account with free lots of symbol (calls); required for puts"`
+	MinDTE           int      `json:"min_dte,omitempty" jsonschema:"nearest expiration to consider, in calendar days; default 14"`
+	MaxDTE           int      `json:"max_dte,omitempty" jsonschema:"furthest expiration to consider, in calendar days; default 240"`
+	JSON             bool     `json:"json,omitempty" jsonschema:"machine-readable JSON instead of text"`
+	IncludeWithdrawn bool     `json:"include_withdrawn,omitempty" jsonschema:"run on a withdrawn snapshot anyway, with a WITHDRAWN header first; by default a withdrawn snapshot is refused"`
 }
 
 func registerRecommend(server *mcp.Server, s *tools) {
@@ -58,7 +59,7 @@ func registerRecommend(server *mcp.Server, s *tools) {
 			"With kind acquisition_put or income_put (and an account, and one or more symbols) it does the same for puts: the monthly puts in a band of strikes around spot, " +
 			"each checked as a ticket, with extrinsic and its peak per expiry (reported even when outside the delta band), limit, credit, cost if assigned, collateral and max loss, " +
 			"judged against a fresh get_portfolio rather than the sealed snapshot, with the picks' collateral totalled against buying power."},
-		expose(s.recommend))
+		expose(gated(s, func(in RecommendIn) ([]string, bool) { return []string{in.Snapshot}, in.IncludeWithdrawn }, s.recommend)))
 }
 
 func (s *tools) recommend(ctx context.Context, _ *mcp.CallToolRequest, in RecommendIn) (*mcp.CallToolResult, Result, error) {

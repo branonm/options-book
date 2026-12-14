@@ -352,7 +352,7 @@ func TestToolList(t *testing.T) {
 	for _, tl := range res.Tools {
 		names = append(names, tl.Name)
 	}
-	if got, want := strings.Join(names, ","), "book,checkin,diff,get_snapshot,history_add,history_plan,ingest,ledger,list_snapshots,open_snapshot,reconcile,record_expiration,seal_snapshot,ticket,verify"; got != want {
+	if got, want := strings.Join(names, ","), "book,checkin,correct,diff,get_snapshot,history_add,history_plan,ingest,ledger,list_snapshots,open_snapshot,reconcile,record_expiration,seal_snapshot,ticket,verify"; got != want {
 		t.Errorf("tools: %s, want %s", got, want)
 	}
 }

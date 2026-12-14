@@ -92,7 +92,7 @@ func ImportExport(ctx context.Context, db DB, fsys fs.FS) error {
 			return fmt.Errorf("%s: not part of an export", e.Name())
 		}
 	}
-	order := []string{CRawResponse, COrderVersion, CExpiration, CTicket, CMember, COrderPos, CSnapshot, CSeal, CRun}
+	order := []string{CRawResponse, COrderVersion, CExpiration, CTicket, CMember, COrderPos, CSnapshot, CSeal, CRun, CCorrection}
 	for _, coll := range order {
 		items, err := readExport(fsys, coll)
 		if err != nil {
@@ -129,6 +129,9 @@ func ImportExport(ctx context.Context, db DB, fsys fs.FS) error {
 
 func readExport(fsys fs.FS, coll string) ([]Item, error) {
 	b, err := fs.ReadFile(fsys, coll+".jsonl")
+	if errors.Is(err, fs.ErrNotExist) && coll == CCorrection {
+		return nil, nil // exports made before item 10 have none
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%s.jsonl missing from the export", coll)
 	}
@@ -177,6 +180,7 @@ func readExport(fsys fs.FS, coll string) ([]Item, error) {
 // VerifyReport is what `ob db verify` checked.
 type VerifyReport struct {
 	Snapshots, Sealed, Bodies, OrderVersions int
+	Corrections                              int
 	ExportBytes                              int
 }
 
@@ -192,7 +196,7 @@ func Verify(ctx context.Context, db DB) (*VerifyReport, error) {
 	for _, c := range []struct {
 		coll string
 		n    *int
-	}{{CSeal, &rep.Sealed}, {CRawResponse, &rep.Bodies}, {COrderVersion, &rep.OrderVersions}} {
+	}{{CSeal, &rep.Sealed}, {CRawResponse, &rep.Bodies}, {COrderVersion, &rep.OrderVersions}, {CCorrection, &rep.Corrections}} {
 		items, err := db.List(ctx, c.coll)
 		if err != nil {
 			return nil, err
