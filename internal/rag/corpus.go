@@ -20,6 +20,9 @@ type Manifest struct {
 	Sources []ManifestSource `json:"sources,omitempty"`
 	// Checkins adds a check-in report per snapshot, made from the store.
 	Checkins *CheckinSpec `json:"checkins,omitempty"`
+	// Corrections adds the store's correction records as one log source named
+	// "corrections", one dated entry per correction (item 10), so a reason is findable.
+	Corrections bool `json:"corrections,omitempty"`
 }
 
 // ManifestSource is one document of a corpus.
@@ -66,12 +69,18 @@ type CheckinReader interface {
 	Checkins(ctx context.Context, snapshots []string) (sources []Source, skipped []string, err error)
 }
 
+// CorrectionReader makes the corrections source, or ok=false when none is written.
+type CorrectionReader interface {
+	Corrections(ctx context.Context) (src Source, ok bool, err error)
+}
+
 // Origins is where a manifest's documents come from. Files is required; a
 // manifest that names a note or check-ins needs the reader for it.
 type Origins struct {
-	Files    FileReader
-	Notes    NoteReader
-	Checkins CheckinReader
+	Files       FileReader
+	Notes       NoteReader
+	Checkins    CheckinReader
+	Corrections CorrectionReader
 }
 
 // Loaded is a corpus, read.
@@ -113,7 +122,7 @@ func Load(ctx context.Context, manifest []byte, o Origins) (Loaded, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Loaded{}, fmt.Errorf("corpus: %s: %w", ManifestFile, err)
 	}
-	if len(m.Sources) == 0 && m.Checkins == nil {
+	if len(m.Sources) == 0 && m.Checkins == nil && !m.Corrections {
 		return Loaded{}, fmt.Errorf("corpus: %s names no sources", ManifestFile)
 	}
 	if o.Files == nil {
@@ -184,6 +193,20 @@ func Load(ctx context.Context, manifest []byte, o Origins) (Loaded, error) {
 			}
 		}
 		out.Skipped = skipped
+	}
+	if m.Corrections {
+		if o.Corrections == nil {
+			return Loaded{}, fmt.Errorf("corpus: the manifest asks for corrections, and no store was given")
+		}
+		s, ok, err := o.Corrections.Corrections(ctx)
+		if err != nil {
+			return Loaded{}, fmt.Errorf("corpus: corrections: %w", err)
+		}
+		if ok {
+			if err := add(s); err != nil {
+				return Loaded{}, err
+			}
+		}
 	}
 	sort.SliceStable(out.Sources, func(i, j int) bool { return out.Sources[i].Name < out.Sources[j].Name })
 	return out, nil

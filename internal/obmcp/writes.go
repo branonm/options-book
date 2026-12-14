@@ -34,7 +34,7 @@ func registerWrites(server *mcp.Server, s *tools) {
 		Description: "Which get_option_orders pulls the next history_add needs for an account: the created-since window, the open orders, and every order open in the log that must be accounted for. Same output as `ob history plan`."},
 		expose(s.historyPlan))
 	mcp.AddTool(server, &mcp.Tool{Name: "open_snapshot", Annotations: w,
-		Description: "Start a snapshot. The id dates everything computed from it: YYYY-MM-DD for a pre-market, after-close or weekend pull, YYYY-MM-DDTHHMM (exchange time) for an intraday one."},
+		Description: "Start a snapshot. The id dates everything computed from it: YYYY-MM-DD for a pull made before 09:30 New York time on that day, or for an earlier day; once it is past 09:30 on today's date (including after the close and on a weekend), use YYYY-MM-DDTHHMM (exchange time) and a date-only id is refused."},
 		expose(s.openSnapshot))
 	mcp.AddTool(server, &mcp.Tool{Name: "ingest", Annotations: w,
 		Description: "Store one raw Robinhood response in a snapshot, exactly as returned. Roles: equity_positions, option_positions, portfolio, realized_pnl (per account); equity_quotes, option_quotes; option_quote and option_instrument (with instrument); orders_pull (per account, with page, e.g. window_p1, open_p1, lookup_6ac662e8); bars (with name, for record_expiration: get_equity_historicals, or get_index_historicals for a cash-settled index); provenance (the PROVENANCE.md text); expected. " +

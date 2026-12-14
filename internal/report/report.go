@@ -486,8 +486,19 @@ func Reconcile(out io.Writer, cfg *config.Book, at snapshot.At, asOf time.Time, 
 
 // ListSnapshots prints every snapshot in a Source with its seal state.
 func ListSnapshots(out io.Writer, fsys fs.FS, ids []string) error {
+	return ListSnapshotsStatus(out, fsys, ids, nil)
+}
+
+// ListSnapshotsStatus is ListSnapshots with a STATUS column (a snapshot's corrections: withdrawn,
+// abandoned, restamped, erratum). With no status for any snapshot the column is left out, so a store
+// without corrections prints exactly what it always did.
+func ListSnapshotsStatus(out io.Writer, fsys fs.FS, ids []string, status map[string]string) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "SNAPSHOT\tSEALED\tFILES")
+	if len(status) > 0 {
+		fmt.Fprintln(w, "SNAPSHOT\tSEALED\tFILES\tSTATUS")
+	} else {
+		fmt.Fprintln(w, "SNAPSHOT\tSEALED\tFILES")
+	}
 	for _, id := range ids {
 		at := snapshot.At{FS: fsys, Dir: layout.Snapshot(id)}
 		files, err := snapshotFiles(at)
@@ -500,7 +511,11 @@ func ListSnapshots(out io.Writer, fsys fs.FS, ids []string) error {
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\n", id, sealed, len(files))
+		if len(status) > 0 {
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", id, sealed, len(files), status[id])
+		} else {
+			fmt.Fprintf(w, "%s\t%s\t%d\n", id, sealed, len(files))
+		}
 	}
 	return w.Flush()
 }

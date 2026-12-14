@@ -47,6 +47,9 @@ func OpenSnapshot(ctx context.Context, db DB, id, note string, now time.Time) er
 	}
 	err = db.Create(ctx, CSnapshot, id, Doc{"taken_at": stamp(now), "note": note})
 	if errors.Is(err, ErrExists) {
+		if aerr := refuseAbandoned(ctx, db, id); aerr != nil {
+			return aerr
+		}
 		return fmt.Errorf("snapshot %s already exists; a snapshot is opened once", id)
 	}
 	return err
@@ -61,7 +64,7 @@ func requireSnapshot(ctx context.Context, db DB, id string) error {
 	} else if err != nil {
 		return err
 	}
-	return nil
+	return refuseAbandoned(ctx, db, id)
 }
 
 // IsSealed reports whether a snapshot has its seal.
@@ -605,7 +608,14 @@ func LatestSealed(ctx context.Context, db DB) (id, sealedAt string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	skip, err := snapshotsWithdrawn(ctx, db)
+	if err != nil {
+		return "", "", err
+	}
 	for _, it := range seals {
+		if skip[it.ID] {
+			continue
+		}
 		at, _ := it.Doc["sealed_at"].(string)
 		if at > sealedAt {
 			id, sealedAt = it.ID, at
@@ -649,8 +659,15 @@ func LatestSealedFor(ctx context.Context, db DB, accounts []string) (id, sealedA
 	if err != nil {
 		return "", "", err
 	}
+	skip, err := snapshotsWithdrawn(ctx, db)
+	if err != nil {
+		return "", "", err
+	}
 	for _, it := range seals {
 		at, _ := it.Doc["sealed_at"].(string)
+		if skip[it.ID] {
+			continue
+		}
 		if at <= sealedAt {
 			continue
 		}
