@@ -3,6 +3,7 @@ package wheel
 import (
 	"fmt"
 	"github.com/branonm/options-book/internal/layout"
+	"maps"
 	"slices"
 	"strings"
 
@@ -246,7 +247,8 @@ func (a *Account) Check(r *rules.Rules, bk *Book) (fs []Finding, passed int) {
 			"an open leg in the order record", "none", "Robinhood holds an option the order history does not explain")
 	}
 	if a.Expected != nil {
-		for s := range held {
+		// In sorted order: ranging over the map would change the order of these rows from run to run.
+		for _, s := range slices.Sorted(maps.Keys(held)) {
 			if !slices.Contains(a.Expected, s) {
 				acct(Defect, "unexpected_symbol", "Part D check-in 3", s, "not held", "held", "symbol is not in the book's expected list (config/book.json)")
 			} else {
