@@ -15,7 +15,7 @@ const accountsResponse = `{"data":{"accounts":[{"account_number":"900000001111",
 // get_accounts is held as a snapshot-level role: stored verbatim, validated by
 // the broker's account decoder, and read back as snapshots/<id>/accounts.json.
 func TestAccountsRoleRoundTrips(t *testing.T) {
-	ctx, db, now := context.Background(), NewMem(), time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC)
+	ctx, db, now := context.Background(), NewMem(), time.Date(2026, 11, 30, 13, 0, 0, 0, time.UTC)
 	if err := OpenSnapshot(ctx, db, "2026-11-30", "", now); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestAccountsRoleRoundTrips(t *testing.T) {
 }
 
 func TestAccountsRoleIsValidated(t *testing.T) {
-	ctx, db, now := context.Background(), NewMem(), time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC)
+	ctx, db, now := context.Background(), NewMem(), time.Date(2026, 11, 30, 13, 0, 0, 0, time.UTC)
 	if err := OpenSnapshot(ctx, db, "2026-11-30", "", now); err != nil {
 		t.Fatal(err)
 	}

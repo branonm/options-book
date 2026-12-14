@@ -27,7 +27,7 @@ func cashSettledRoundTrip(t *testing.T, db DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Date(2027, 1, 16, 15, 0, 0, 0, time.UTC)
+	now := time.Date(2027, 1, 16, 13, 0, 0, 0, time.UTC)
 	// The outcome cites the stored bars it was read from, so the bars go in first: index history in
 	// Robinhood's shape (close_value, no bounds), which a bars ingest must accept.
 	if err := OpenSnapshot(ctx, db, "2027-01-16", "", now); err != nil {

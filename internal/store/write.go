@@ -35,13 +35,17 @@ func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 // OpenSnapshot starts a snapshot. The id is the one thing that dates it.
 func OpenSnapshot(ctx context.Context, db DB, id, note string, now time.Time) error {
-	if _, err := snapshot.ParseID(id); err != nil {
+	pid, err := snapshot.ParseID(id)
+	if err != nil {
+		return err
+	}
+	if err := snapshot.CheckNewID(pid, now); err != nil {
 		return err
 	}
 	if note == "" {
 		note = "opened through ob-mcp"
 	}
-	err := db.Create(ctx, CSnapshot, id, Doc{"taken_at": stamp(now), "note": note})
+	err = db.Create(ctx, CSnapshot, id, Doc{"taken_at": stamp(now), "note": note})
 	if errors.Is(err, ErrExists) {
 		return fmt.Errorf("snapshot %s already exists; a snapshot is opened once", id)
 	}
@@ -204,26 +208,31 @@ func putChunks(ctx context.Context, db DB, sha string, body []byte, meta Doc) er
 	return nil
 }
 
-// validateBody checks a response against its role's schema, the way the
-// loaders will read it, so a malformed body is refused before it is stored
-// (stored documents can't be fixed afterwards).
-func validateBody(role, p string, b []byte, brokerName string) error {
-	if len(b) == 0 {
-		return fmt.Errorf("%s: empty body", p)
-	}
-	switch role {
-	case RoleProvenance:
+// bodyParser reads one role's body the way its loader will. p is the
+// member's path (for messages).
+type bodyParser func(dec broker.Decoder, p string, b []byte, brokerName string) error
+
+// bodyParsers is the one table from role to parser. IngestResponse refuses a
+// role that is not in it, so a new role can't skip validation, and
+// TestEveryRoleHasAParser holds it to every role the store can attach.
+// A parser here must be the loader's own parser, not a copy: a body one of
+// them refuses is a body the loaders would refuse after it was stored, and a
+// stored body can't be fixed (item 10, part A).
+var bodyParsers = map[string]bodyParser{
+	RoleProvenance: func(_ broker.Decoder, p string, b []byte, _ string) error {
 		if !utf8.Valid(b) {
 			return fmt.Errorf("%s: not UTF-8 text", p)
 		}
 		return nil
-	case RoleExpected:
+	},
+	RoleExpected: func(_ broker.Decoder, p string, b []byte, _ string) error {
 		if !json.Valid(b) {
 			return fmt.Errorf("%s: not JSON", p)
 		}
 		return nil
-	case RoleOrdersPull:
-		// A page of a multi-page query carries a next cursor; history_add checks the set.
+	},
+	// A page of a multi-page query carries a next cursor; history_add checks the set.
+	RoleOrdersPull: func(_ broker.Decoder, p string, b []byte, brokerName string) error {
 		records, _, err := history.PageRecordsFor(p, b, brokerName)
 		if err != nil {
 			return err
@@ -234,42 +243,89 @@ func validateBody(role, p string, b []byte, brokerName string) error {
 			}
 		}
 		return nil
-	}
-	// Every other role is a broker response: it must decode, with the decoder
-	// the loaders will read it with.
-	dec, err := snapshot.At{Broker: brokerName}.Decoder()
-	if err != nil {
-		return err
-	}
-	switch role {
-	case RoleEquityPositions:
-		_, err = dec.EquityPositions(p, b)
-	case RoleOptionPositions:
-		_, err = dec.OptionPositions(p, b)
-	case RolePortfolio:
-		_, err = dec.Balance(p, b)
-	case RoleEquityQuotes:
-		_, err = dec.EquityQuotes(p, b)
-	case RoleOptionQuotes, RoleOptionQuote:
-		_, err = dec.OptionQuotes(p, b)
-	case RoleAccounts:
-		ad, ok := broker.LookupAccountDecoder(dec.Name())
+	},
+	RoleEquityPositions: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.EquityPositions(p, b)
+		return
+	},
+	RoleOptionPositions: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.OptionPositions(p, b)
+		return
+	},
+	RolePortfolio: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.Balance(p, b)
+		return
+	},
+	RoleEquityQuotes: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.EquityQuotes(p, b)
+		return
+	},
+	RoleOptionQuotes: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.OptionQuotes(p, b)
+		return
+	},
+	RoleOptionQuote: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.OptionQuotes(p, b)
+		return
+	},
+	RoleAccounts: func(d broker.Decoder, p string, b []byte, _ string) error {
+		ad, ok := broker.LookupAccountDecoder(d.Name())
 		if !ok {
-			return fmt.Errorf("%s: broker %s has no account decoder", p, dec.Name())
+			return fmt.Errorf("%s: broker %s has no account decoder", p, d.Name())
 		}
-		_, err = ad.Accounts(p, b)
-	case RoleOptionInstrument:
-		_, err = dec.Instruments(p, b)
-	case RoleRealizedPnL:
-		_, err = dec.RealizedPnL(p, b)
-	case RoleBars:
-		_, err = dec.Bars(p, b)
-	case RoleOptionOrdersAll, RoleOptionOrdersFilled:
-		_, err = dec.Orders(p, b)
-	default:
+		_, err := ad.Accounts(p, b)
+		return err
+	},
+	RoleOptionInstrument: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.Instruments(p, b)
+		return
+	},
+	// reconcile reads the window as YYYY-MM-DD..YYYY-MM-DD; an all-time pull
+	// (window "all") can never be reconciled, so it is refused here.
+	RoleRealizedPnL: func(d broker.Decoder, p string, b []byte, _ string) error {
+		pnl, err := d.RealizedPnL(p, b)
+		if err != nil {
+			return err
+		}
+		if _, _, err := pnl.Bounds(); err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		return nil
+	},
+	RoleBars: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.Bars(p, b)
+		return
+	},
+	RoleOptionOrdersAll: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.Orders(p, b)
+		return
+	},
+	RoleOptionOrdersFilled: func(d broker.Decoder, p string, b []byte, _ string) (err error) {
+		_, err = d.Orders(p, b)
+		return
+	},
+}
+
+// validateBody checks a response against its role's parser, the way the
+// loaders will read it, so a malformed body is refused before it is stored
+// (stored documents can't be fixed afterwards).
+func validateBody(role, p string, b []byte, brokerName string) error {
+	if len(b) == 0 {
+		return fmt.Errorf("%s: empty body", p)
+	}
+	parse, ok := bodyParsers[role]
+	if !ok {
 		return fmt.Errorf("unknown role %q", role)
 	}
-	return err
+	// Roles that are not broker responses need no decoder.
+	var dec broker.Decoder
+	if role != RoleProvenance && role != RoleExpected && role != RoleOrdersPull {
+		var err error
+		if dec, err = (snapshot.At{Broker: brokerName}).Decoder(); err != nil {
+			return err
+		}
+	}
+	return parse(dec, p, b, brokerName)
 }
 
 // HistoryAdd is one `history add`, with its pull pages already ingested as the

@@ -11,7 +11,6 @@ package reconcile
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/shopspring/decimal"
 
@@ -38,9 +37,9 @@ func (l Line) OK() bool { return l.Difference.Abs().LessThan(decimal.NewFromInt(
 
 // Account reconciles one account's ledger against a saved get_realized_pnl response.
 func Account(l *ledger.AccountLedger, pnl broker.RealizedPnL) (Line, error) {
-	from, to, ok := strings.Cut(pnl.Window, "..")
-	if !ok || len(from) != 10 || len(to) != 10 {
-		return Line{}, fmt.Errorf("window %q is not YYYY-MM-DD..YYYY-MM-DD", pnl.Window)
+	from, to, err := pnl.Bounds()
+	if err != nil {
+		return Line{}, err
 	}
 	rhTotal, err := decimal.NewFromString(pnl.Total.Text)
 	if err != nil {

@@ -155,7 +155,7 @@ func alpacaSession(t *testing.T, f *fakeAlpaca) (*mcp.ClientSession, *time.Time)
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
-	now := time.Date(2026, 11, 10, 15, 35, 0, 0, time.UTC) // 10:35 ET
+	now := time.Date(2026, 11, 10, 14, 5, 0, 0, time.UTC) // 09:05 ET, before the open: the id 2026-11-10 is date-only
 	clock := func() time.Time { return now }
 	v := cred.NewMemVault()
 	sec, _ := json.Marshal(cred.AlpacaPaperSecret{KeyID: "PKTEST", SecretKey: "sekret", Endpoint: cred.AlpacaPaperEndpoint, EnrolledAt: now.Format(time.RFC3339)})
@@ -330,7 +330,7 @@ func TestFetchSnapshotAlpacaEmptyAccount(t *testing.T) {
 		t.Fatalf("verify after the empty snapshot: %s", v.text)
 	}
 	plan := callTool(t, cs, "history_plan", map[string]any{"account": "paper"})
-	if plan.isError || !strings.Contains(plan.text, "last observed 2026-11-10T15:35:00Z") {
+	if plan.isError || !strings.Contains(plan.text, "last observed 2026-11-10T14:05:00Z") {
 		t.Errorf("history_plan after the first quiet pull:\n%s", plan.text)
 	}
 
@@ -344,7 +344,7 @@ func TestFetchSnapshotAlpacaEmptyAccount(t *testing.T) {
 		t.Errorf("second quiet pull wasn't incremental:\n%s\n%v", out.text, f.calls)
 	}
 	plan = callTool(t, cs, "history_plan", map[string]any{"account": "paper"})
-	if !strings.Contains(plan.text, "last observed 2026-11-10T16:05:00Z") {
+	if !strings.Contains(plan.text, "last observed 2026-11-10T14:35:00Z") {
 		t.Errorf("history_plan after the second quiet pull:\n%s", plan.text)
 	}
 

@@ -83,3 +83,30 @@ func Sealed(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, manifestName))
 	return err == nil
 }
+
+// The time of day, in Market, after which a date-only id for
+// today's session is refused.
+const marketOpenHour, marketOpenMinute = 9, 30
+
+// CheckNewID refuses a date-only id for today's session once the clock is past
+// 09:30 in Market: a date-only id reads as a pre-open pull (it is what makes a
+// quote's age and its pre/post-open label), and a snapshot opened after the
+// open can't be renamed (item 10; 2026-12-14 was pulled at about 09:39 ET).
+// An earlier date, a later one, an intraday id, and a pre-open pull are
+// unchanged. The clock is a parameter: nothing here reads it (B3).
+func CheckNewID(id ID, now time.Time) error {
+	if id.Intraday {
+		return nil
+	}
+	now = now.In(Market)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if !id.Date.Equal(today) {
+		return nil
+	}
+	open := time.Date(now.Year(), now.Month(), now.Day(), marketOpenHour, marketOpenMinute, 0, 0, Market)
+	if !now.After(open) {
+		return nil
+	}
+	return fmt.Errorf("snapshot id %s has no time, but it is %s ET, after the 09:30 open; a date-only id means a pre-open pull. Use the timed id %s",
+		id.Name, now.Format("15:04"), id.Name+"T"+now.Format("1504"))
+}
