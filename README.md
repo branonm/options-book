@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/options-book-logo-dark.svg">
+  <img src="docs/images/options-book-logo-light.svg" alt="Options Book" width="420">
+</picture>
+
 # options-book
 
 Deterministic tools for an options **wheel** book (covered calls and cash-secured puts).
