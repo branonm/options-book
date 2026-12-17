@@ -178,6 +178,11 @@ License, or (at your option) any later version. It is distributed in the hope th
 useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
 FOR A PARTICULAR PURPOSE. See the [LICENSE](LICENSE) file for the full text.
 
+## Privacy
+
+[PRIVACY.md](PRIVACY.md) says what the maintainer's own server does with Google sign-in data. It does
+not cover a copy you run yourself.
+
 ## Disclaimer
 
 This is software for record-keeping and analysis. **It is not investment advice**, and nothing in
