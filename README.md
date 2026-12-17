@@ -51,7 +51,8 @@ granted `SELECT` and `INSERT` and nothing else, a trigger refuses `UPDATE`, `DEL
 for every user, and `store.Open` and `ob db verify` refuse any broken hash, chain or seal. The instance
 has no password and no authorised networks; the server reaches it through the Cloud SQL Go connector
 with IAM database authentication. `infra/gcp` holds the Terraform, and `docs/cloud-sql-design.md` the
-design and the migration runbook.
+design and the migration runbook. The Google OAuth client and consent screen that Claude signs in with
+are made by hand, not by Terraform: see `docs/oauth-setup.md`.
 
 ## Try it on the synthetic data
 
