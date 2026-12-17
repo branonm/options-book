@@ -4,8 +4,8 @@
 # service account, the Cloud Run service, and a billing budget. The store
 # (Cloud SQL) is in cloudsql.tf.
 #
-# Not created here (done by hand, see spike/gcpping/README.md): the project
-# itself, the OAuth consent screen and the OAuth client Claude signs in with.
+# Not created here (done by hand, see docs/oauth-setup.md for the OAuth part): the
+# project itself, the OAuth consent screen and the OAuth client Claude signs in with.
 
 terraform {
   required_version = ">= 1.6"
