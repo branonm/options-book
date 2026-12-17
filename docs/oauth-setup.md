@@ -28,7 +28,11 @@ settings need it.
    users can sign in, and Google expires refresh tokens after 7 days, so the connector asks for a new
    sign-in about weekly. Only the basic sign-in scopes (`openid`, `email`, `profile`) are used, which
    need no Google verification.
-4. **Branding.** Fill in the app name, the support email and the developer contact email.
+4. **Branding.** Fill in the app name, the support email and the developer contact email. Google also
+   requires a home page URL and a privacy policy URL before it lets an External app be published, so
+   do this step before publishing. This project's policy is [PRIVACY.md](../PRIVACY.md); it covers the
+   maintainer's server only, so a copy you run needs its own. Leave the logo blank unless you want
+   Google's brand verification.
 5. **Client.** In Google Auth Platform > Clients, create a **Web application** client with the
    authorized redirect URIs:
    - `https://claude.ai/api/mcp/auth_callback`
