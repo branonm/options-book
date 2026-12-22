@@ -153,7 +153,7 @@ func BuildSpreadExecution(cfg *config.Book, t *spreads.Ticket, snap *snapshot.Sn
 			// adapter's, and the owner has not confirmed one for spreads): a generic list, said to be so.
 			s.FormSource = "generic order (no " + acct.Source + " multi-leg order form is known)"
 			for _, o := range orders {
-				s.Entries = append(s.Entries, Entry{Role: o.Role, Fields: spreadFields(o)})
+				s.Entries = append(s.Entries, Entry{Role: o.Role, Fields: spreadFields(accountLine(acct), o)})
 			}
 		}
 		ex.Modes = append(ex.Modes, s)
@@ -161,8 +161,14 @@ func BuildSpreadExecution(cfg *config.Book, t *spreads.Ticket, snap *snapshot.Sn
 	return ex
 }
 
-func spreadFields(o SpreadOrder) []broker.EntryField {
-	f := []broker.EntryField{{Name: "Strategy", Value: "vertical " + o.Direction + " spread"}}
+// spreadFields is a spread order's generic checklist. The account comes first, named by its label and last
+// four (BUGS.md B13): a broker's form can default to another account, and a checklist without the account
+// once led toward an entry in the wrong one.
+func spreadFields(account string, o SpreadOrder) []broker.EntryField {
+	f := []broker.EntryField{
+		{Name: "Account", Value: account + "; the form may default to another account, check its account selector before reviewing the order"},
+		{Name: "Strategy", Value: "vertical " + o.Direction + " spread"},
+	}
 	for i, l := range o.Legs {
 		f = append(f, broker.EntryField{Name: fmt.Sprintf("Leg %d", i+1), Value: fmt.Sprintf("%s to %s %s (%s)", l.Side, l.PositionEffect, l.Contract, l.OptionID)})
 	}
