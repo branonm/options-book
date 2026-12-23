@@ -55,6 +55,9 @@ func Export(ctx context.Context, db DB, sink Sink) error {
 			b.Write(line)
 			b.WriteByte('\n')
 		}
+		if len(items) == 0 && (coll == CScreenRun || coll == CScreenCandidate) {
+			continue // no file until the first screen run, so a store without one exports as it did before item 8
+		}
 		if err := sink(coll+".jsonl", b.Bytes()); err != nil {
 			return err
 		}
@@ -92,7 +95,7 @@ func ImportExport(ctx context.Context, db DB, fsys fs.FS) error {
 			return fmt.Errorf("%s: not part of an export", e.Name())
 		}
 	}
-	order := []string{CRawResponse, COrderVersion, CExpiration, CTicket, CMember, COrderPos, CSnapshot, CSeal, CRun, CCorrection}
+	order := []string{CRawResponse, COrderVersion, CExpiration, CTicket, CMember, COrderPos, CSnapshot, CSeal, CRun, CCorrection, CScreenCandidate, CScreenRun}
 	for _, coll := range order {
 		items, err := readExport(fsys, coll)
 		if err != nil {
@@ -131,6 +134,9 @@ func readExport(fsys fs.FS, coll string) ([]Item, error) {
 	b, err := fs.ReadFile(fsys, coll+".jsonl")
 	if errors.Is(err, fs.ErrNotExist) && coll == CCorrection {
 		return nil, nil // exports made before item 10 have none
+	}
+	if errors.Is(err, fs.ErrNotExist) && (coll == CScreenRun || coll == CScreenCandidate) {
+		return nil, nil // exports made before item 8 have none
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%s.jsonl missing from the export", coll)
@@ -181,6 +187,7 @@ func readExport(fsys fs.FS, coll string) ([]Item, error) {
 type VerifyReport struct {
 	Snapshots, Sealed, Bodies, OrderVersions int
 	Corrections                              int
+	ScreenRuns                               int // complete screen runs (item 8)
 	ExportBytes                              int
 }
 
@@ -202,6 +209,9 @@ func Verify(ctx context.Context, db DB) (*VerifyReport, error) {
 			return nil, err
 		}
 		*c.n = len(items)
+	}
+	if rep.ScreenRuns, err = screenRunCount(ctx, db); err != nil {
+		return nil, err
 	}
 	first := map[string][]byte{}
 	if err := Export(ctx, db, mapSink(first)); err != nil {

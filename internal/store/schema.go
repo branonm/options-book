@@ -26,7 +26,7 @@ const (
 )
 
 // Collections lists every top-level collection, in export order.
-var Collections = []string{CRawResponse, CSnapshot, CMember, CSeal, COrderPos, COrderVersion, CExpiration, CRun, CTicket, CCorrection}
+var Collections = []string{CRawResponse, CSnapshot, CMember, CSeal, COrderPos, COrderVersion, CExpiration, CRun, CTicket, CCorrection, CScreenCandidate, CScreenRun}
 
 // ChunkBytes is the most body bytes one chunk document holds (spec: 512 KiB).
 const ChunkBytes = 512 << 10
