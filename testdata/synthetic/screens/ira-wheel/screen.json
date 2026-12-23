@@ -1,0 +1,28 @@
+{
+  "name": "ira-wheel",
+  "universe": [
+    {"source": "static", "params": {"symbols": ["AAA", "BBB", "CCC", "EEE", "FFF", "GGG"]}},
+    {"source": "book"}
+  ],
+  "gates": [
+    {"gate": "etf_only"},
+    {"gate": "single_asset", "params": {"symbols": ["ZZZ"], "patterns": ["Bitcoin", "Ethereum", "Gold Trust", "Silver Trust", "Oil Fund"]}},
+    {"gate": "rejected_list", "params": {"entries": [
+      {"ticker": "FFF", "reason": "OI 3", "date": "2026-09-14"},
+      {"ticker": "GGG", "reason": "thin", "date": "2026-10-05", "expires": "2026-11-05"}
+    ]}},
+    {"gate": "min_open_interest"},
+    {"gate": "quote_window"}
+  ],
+  "scorers": [
+    {"scorer": "premium_yield"},
+    {"scorer": "spread_width"},
+    {"scorer": "iv_rv", "params": {"days": 20}},
+    {"scorer": "correlation", "params": {"with": ["AAA", "BBB"], "days": 20}},
+    {"scorer": "lot_cost"}
+  ],
+  "modes": [
+    {"mode": "covered_call", "params": {"min_dte": 21}},
+    {"mode": "acquisition_put", "params": {"min_dte": 21}}
+  ]
+}
