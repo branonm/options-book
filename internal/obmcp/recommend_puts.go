@@ -9,7 +9,6 @@ package obmcp
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -18,8 +17,8 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/branonm/options-book/internal/broker"
-	"github.com/branonm/options-book/internal/broker/robinhood"
 	"github.com/branonm/options-book/internal/report"
+	"github.com/branonm/options-book/internal/rhfetch"
 	"github.com/branonm/options-book/internal/rhmcp"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/snapshot"
@@ -260,167 +259,6 @@ type fetchedPuts struct {
 	notes    []string
 }
 
-// fetchPuts pulls the chain, the underlying's quote, the put instruments at the monthly expirations in the window
-// and their quotes, storing each response and decoding what was stored.
-func (s *tools) fetchPuts(ctx context.Context, rc *rhmcp.Client, dec broker.Decoder, sym string, now time.Time, minD, maxD int, scan rules.PutScan, band rules.Band) (*fetchedPuts, error) {
-	out := &fetchedPuts{}
-
-	// 1. The chain's expirations, kept to the monthlies.
-	var chainArgs map[string]any
-	for _, name := range []string{"chain_symbol", "symbol", "symbols", "equity_symbol", "underlying_symbol"} {
-		v, ok, err := arg(ctx, rc, "get_option_chains", name, sym)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			chainArgs = map[string]any{name: v}
-			break
-		}
-	}
-	if chainArgs == nil {
-		params, _ := rc.Params(ctx, "get_option_chains")
-		return nil, fmt.Errorf("get_option_chains takes none of the symbol inputs this server knows (it takes %v)", params)
-	}
-	r, err := rc.Call(ctx, "get_option_chains", chainArgs)
-	if err != nil {
-		return nil, err
-	}
-	f, body, err := s.storeRaw(ctx, r)
-	if err != nil {
-		return nil, err
-	}
-	out.got = append(out.got, f)
-	var cb chainsBody
-	if err := json.Unmarshal(body, &cb); err != nil {
-		return nil, fmt.Errorf("get_option_chains: %w", err)
-	}
-	all := expirationsInWindow(cb, sym, now, minD, maxD)
-	out.expiries = monthlies(all)
-	if len(out.expiries) == 0 {
-		if len(all) == 0 {
-			return nil, fmt.Errorf("no expirations %d–%d days out", minD, maxD)
-		}
-		return nil, fmt.Errorf("no monthly expiration %d–%d days out (the window has %s, all weekly)", minD, maxD, strings.Join(all, ", "))
-	}
-	if len(out.expiries) < len(all) {
-		out.notes = append(out.notes, fmt.Sprintf("%s: %d of %d expirations in the window are monthly; weeklies are not quoted.", sym, len(out.expiries), len(all)))
-	}
-	seen := map[string]bool{}
-	for _, e := range out.expiries {
-		seen[e] = true
-	}
-
-	// 2. The underlying's quote: the spot the extrinsic and the strike band are measured from.
-	r, err = rc.Call(ctx, "get_equity_quotes", map[string]any{"symbols": []string{sym}})
-	if err != nil {
-		return nil, err
-	}
-	f, body, err = s.storeRaw(ctx, r)
-	if err != nil {
-		return nil, err
-	}
-	out.got = append(out.got, f)
-	eqs, err := dec.EquityQuotes("get_equity_quotes", body)
-	if err != nil {
-		return nil, err
-	}
-	for _, q := range eqs {
-		if q.Symbol == sym {
-			if v, err := decimal.NewFromString(q.Last.Text); err == nil && v.IsPositive() {
-				out.spot = v
-			}
-		}
-	}
-	if !out.spot.IsPositive() {
-		return nil, fmt.Errorf("get_equity_quotes returned no usable last price")
-	}
-
-	// 3. The put instruments at those expirations, every page.
-	instArgs := map[string]any{}
-	if v, ok, err := arg(ctx, rc, "get_option_instruments", "chain_symbol", sym); err != nil {
-		return nil, err
-	} else if ok {
-		instArgs["chain_symbol"] = v
-	} else {
-		params, _ := rc.Params(ctx, "get_option_instruments")
-		return nil, fmt.Errorf("get_option_instruments doesn't take chain_symbol (it takes %v)", params)
-	}
-	if p, ok, err := rc.Property(ctx, "get_option_instruments", "expiration_dates"); err != nil {
-		return nil, err
-	} else if ok {
-		if p["type"] == "array" {
-			instArgs["expiration_dates"] = out.expiries
-		} else {
-			instArgs["expiration_dates"] = strings.Join(out.expiries, ",")
-		}
-	}
-	if v, ok, err := arg(ctx, rc, "get_option_instruments", "type", "put"); err != nil {
-		return nil, err
-	} else if ok {
-		instArgs["type"] = v
-	}
-	pages, err := rc.Pages(ctx, "get_option_instruments", instArgs)
-	if err != nil {
-		return nil, err
-	}
-	var insts []*snapshot.Option
-	byID := map[string]*snapshot.Option{}
-	for _, p := range pages {
-		f, body, err := s.storeRaw(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		out.got = append(out.got, f)
-		page, err := robinhood.InstrumentsPage("get_option_instruments", body)
-		if err != nil {
-			return nil, err
-		}
-		for _, in := range page {
-			if in.Symbol != sym || in.Right != "put" || !seen[in.Expiry] {
-				continue
-			}
-			if _, dup := byID[in.ID]; !dup {
-				o := &snapshot.Option{Instrument: in}
-				byID[in.ID] = o
-				insts = append(insts, o)
-			}
-		}
-	}
-	if len(insts) == 0 {
-		return nil, fmt.Errorf("no puts at %s", strings.Join(out.expiries, ", "))
-	}
-
-	// 4. Quote the strikes within start_pct of spot; widen to max_pct only if the delta band is not bracketed.
-	quote := func(ids []string) error {
-		for i := 0; i < len(ids); i += recQuoteBatch {
-			batch := ids[i:min(i+recQuoteBatch, len(ids))]
-			r, err := rc.Call(ctx, "get_option_quotes", map[string]any{"instrument_ids": batch})
-			if err != nil {
-				return err
-			}
-			f, body, err := s.storeRaw(ctx, r)
-			if err != nil {
-				return err
-			}
-			out.got = append(out.got, f)
-			qs, err := dec.OptionQuotes("get_option_quotes", body)
-			if err != nil {
-				return err
-			}
-			for _, q := range qs {
-				if o, ok := byID[q.InstrumentID]; ok {
-					o.Quote = q
-				}
-			}
-		}
-		return nil
-	}
-	if err := scanPuts(out, insts, sym, scan, band, quote); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // scanPuts quotes the strikes within scan.StartPct of out.spot through quote, widens to MaxPct only if the delta band
 // is not bracketed (quoting just the strikes not yet quoted), says so in out.notes if it still is not, and sets
 // out.opts, out.lo and out.hi. Live and stored-quote mode share it, so they choose the same strikes.
@@ -509,16 +347,77 @@ func unbracketed(opts []*snapshot.Option, expiries []string, band rules.Band) []
 	return out
 }
 
-// monthlies keeps the standard monthly expirations: the third Friday of the month (a Friday on the 15th–21st).
-// A holiday week that moves the expiry to Thursday is not modelled; such an expiry is left out and the result
-// says how many were.
-func monthlies(exps []string) []string {
-	var out []string
-	for _, e := range exps {
-		d, err := time.Parse("2006-01-02", e)
-		if err == nil && d.Weekday() == time.Friday && d.Day() >= 15 && d.Day() <= 21 {
-			out = append(out, e)
+// fetchPuts pulls the chain, the underlying's quote, the put instruments at the monthly expirations in the window
+// and their quotes, storing each response and decoding what was stored.
+func (s *tools) fetchPuts(ctx context.Context, rc *rhmcp.Client, dec broker.Decoder, sym string, now time.Time, minD, maxD int, scan rules.PutScan, band rules.Band) (*fetchedPuts, error) {
+	out := &fetchedPuts{}
+	st := s.rhStore()
+
+	// 1. The chain's expirations, kept to the monthlies.
+	cb, f, err := rhfetch.Chain(ctx, rc, st, sym)
+	if err != nil {
+		return nil, err
+	}
+	out.got = append(out.got, fromRH([]rhfetch.Fetched{f})...)
+	all := expirationsInWindow(cb, sym, now, minD, maxD)
+	out.expiries = monthlies(all)
+	if len(out.expiries) == 0 {
+		if len(all) == 0 {
+			return nil, fmt.Errorf("no expirations %d–%d days out", minD, maxD)
+		}
+		return nil, fmt.Errorf("no monthly expiration %d–%d days out (the window has %s, all weekly)", minD, maxD, strings.Join(all, ", "))
+	}
+	if len(out.expiries) < len(all) {
+		out.notes = append(out.notes, fmt.Sprintf("%s: %d of %d expirations in the window are monthly; weeklies are not quoted.", sym, len(out.expiries), len(all)))
+	}
+
+	// 2. The underlying's quote: the spot the extrinsic and the strike band are measured from.
+	r, err := rc.Call(ctx, "get_equity_quotes", map[string]any{"symbols": []string{sym}})
+	if err != nil {
+		return nil, err
+	}
+	g, body, err := s.storeRaw(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	out.got = append(out.got, g)
+	eqs, err := dec.EquityQuotes("get_equity_quotes", body)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range eqs {
+		if q.Symbol == sym {
+			if v, err := decimal.NewFromString(q.Last.Text); err == nil && v.IsPositive() {
+				out.spot = v
+			}
 		}
 	}
-	return out
+	if !out.spot.IsPositive() {
+		return nil, fmt.Errorf("get_equity_quotes returned no usable last price")
+	}
+
+	// 3. The put instruments at those expirations, every page.
+	insts, fs, err := rhfetch.Instruments(ctx, rc, st, sym, "put", out.expiries)
+	if err != nil {
+		return nil, err
+	}
+	out.got = append(out.got, fromRH(fs)...)
+	if len(insts) == 0 {
+		return nil, fmt.Errorf("no puts at %s", strings.Join(out.expiries, ", "))
+	}
+	byID := map[string]*snapshot.Option{}
+	for _, o := range insts {
+		byID[o.Instrument.ID] = o
+	}
+
+	// 4. Quote the strikes within start_pct of spot; widen to max_pct only if the delta band is not bracketed.
+	quote := func(ids []string) error {
+		fs, err := rhfetch.Quotes(ctx, rc, st, dec, ids, byID)
+		out.got = append(out.got, fromRH(fs)...)
+		return err
+	}
+	if err := scanPuts(out, insts, sym, scan, band, quote); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

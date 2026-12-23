@@ -24,6 +24,7 @@ import (
 	"github.com/branonm/options-book/internal/broker/robinhood"
 	"github.com/branonm/options-book/internal/occ"
 	"github.com/branonm/options-book/internal/report"
+	"github.com/branonm/options-book/internal/rhfetch"
 	"github.com/branonm/options-book/internal/rhmcp"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store"
@@ -32,14 +33,7 @@ import (
 // arg shapes a value the way a tool's schema asks: a list if it takes an
 // array, else the value itself.
 func arg(ctx context.Context, rc *rhmcp.Client, tool, name, value string) (any, bool, error) {
-	p, ok, err := rc.Property(ctx, tool, name)
-	if err != nil || !ok {
-		return nil, ok, err
-	}
-	if p["type"] == "array" {
-		return []string{value}, true, nil
-	}
-	return value, true, nil
+	return rhfetch.Arg(ctx, rc, tool, name, value)
 }
 
 // fetched is one stored response the ticket read.
