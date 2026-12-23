@@ -67,6 +67,13 @@
     "confirmed": "synthetic", "interpretation": "Put recommend quotes every listed strike within start_pct of spot, and widens to max_pct only if the delta band is not bracketed."
   },
 
+  "call_scan": {
+    "rule": "Quick reference / Rule 9",
+    "start_pct": "0.05",
+    "max_pct": "0.15",
+    "confirmed": "synthetic", "interpretation": "The screener quotes every listed call strike from spot up to start_pct above it, and widens to max_pct only if the covered-call delta band is not bracketed."
+  },
+
   "min_open_interest": {
     "rule": "Hard constraint 6",
     "value": 50,

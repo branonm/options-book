@@ -35,6 +35,9 @@ type Rules struct {
 	// PutScan is optional so a release can precede the bucket edit that adds it; put `recommend` refuses a
 	// book without it. It sets how wide a band of strikes around spot is quoted (item 9).
 	PutScan *PutScan `json:"put_scan"`
+	// CallScan is optional for the same reason: the screener's covered-call mode (item 8) refuses a book
+	// without it. It bounds the call strikes quoted above spot, with the same meaning as PutScan.
+	CallScan *PutScan `json:"call_scan"`
 	LotSize struct {
 		SharesPerContract int64 `json:"shares_per_contract"`
 	} `json:"lot_size"`
@@ -125,6 +128,9 @@ func Parse(path string, b []byte) (*Rules, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := validatePutScan(r.PutScan); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := validateScan("call_scan", r.CallScan); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	switch {
@@ -240,12 +246,14 @@ type PutScan struct {
 	MaxPct   decimal.Decimal `json:"max_pct"`
 }
 
-func validatePutScan(s *PutScan) error {
+func validatePutScan(s *PutScan) error { return validateScan("put_scan", s) }
+
+func validateScan(name string, s *PutScan) error {
 	switch {
 	case s == nil:
 		return nil
 	case !s.StartPct.IsPositive() || !s.MaxPct.IsPositive() || s.MaxPct.LessThan(s.StartPct) || s.MaxPct.GreaterThanOrEqual(decimal.NewFromInt(1)):
-		return fmt.Errorf("put_scan: start_pct and max_pct must be > 0, start_pct ≤ max_pct < 1")
+		return fmt.Errorf("%s: start_pct and max_pct must be > 0, start_pct ≤ max_pct < 1", name)
 	}
 	return nil
 }

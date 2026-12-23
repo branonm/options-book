@@ -209,8 +209,8 @@ func (bk *Book) Ticket(r *rules.Rules, p Proposal) (*Ticket, error) {
 		t.FetchedAt = p.FetchedAt.UTC().Format(time.RFC3339)
 		checkFetchTime(t, r, bk.AsOf, p.FetchedAt)
 	}
-	if t.OI < r.MinOpenInterest.Value {
-		t.rejectAs(KindOpenInterest, "open interest %d is below %d (%s)", t.OI, r.MinOpenInterest.Value, r.MinOpenInterest.Rule)
+	if why := CheckOpenInterest(r, t.OI); why != "" {
+		t.rejectAs(KindOpenInterest, "%s", why)
 	}
 	if !p.Limit.IsPositive() {
 		t.reject("limit must be > 0")
@@ -511,6 +511,26 @@ func pct(d decimal.Decimal) string { return d.Shift(2).StringFixed(1) }
 // minutes, no after-hours, no weekend, the as-of session), and the quote
 // Robinhood returned must be from that same session, or it's stale.
 func checkFetchTime(t *Ticket, r *rules.Rules, asOf, fetched time.Time) {
+	for _, why := range CheckFetchTime(r, asOf, fetched, t.QuoteTime) {
+		t.rejectAs(KindQuote, "%s", why)
+	}
+}
+
+// CheckOpenInterest is the open-interest floor (Hard constraint 6) as the ticket, recommend and the
+// screener apply it: the rejection's text, or "" when oi meets the floor.
+func CheckOpenInterest(r *rules.Rules, oi int64) string {
+	if oi < r.MinOpenInterest.Value {
+		return fmt.Sprintf("open interest %d is below %d (%s)", oi, r.MinOpenInterest.Value, r.MinOpenInterest.Rule)
+	}
+	return ""
+}
+
+// CheckFetchTime is Hard constraint 7 for a quote fetched at fetched whose own updated_at is quoteTime,
+// judged for the as-of session: every reason it fails, in the ticket's words, or none. The ticket and
+// the screener both call it.
+func CheckFetchTime(r *rules.Rules, asOf, fetched time.Time, quoteTime string) []string {
+	var out []string
+	reject := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
 	loc, _ := time.LoadLocation(r.QuoteWindow.Timezone)
 	lt := fetched.In(loc)
 	hm := func(s string) time.Time {
@@ -522,20 +542,21 @@ func checkFetchTime(t *Ticket, r *rules.Rules, asOf, fetched time.Time) {
 	stamp := lt.Format("Mon 2006-01-02 15:04 MST")
 	switch {
 	case lt.Weekday() == time.Saturday || lt.Weekday() == time.Sunday:
-		t.rejectAs(KindQuote, "quote was fetched on a weekend (%s): not a price (%s)", stamp, r.QuoteWindow.Rule)
+		reject("quote was fetched on a weekend (%s): not a price (%s)", stamp, r.QuoteWindow.Rule)
 	case lt.Before(open):
-		t.rejectAs(KindQuote, "quote was fetched before %s plus the first %d minutes (%s): not a price (%s)", r.QuoteWindow.Open, r.QuoteWindow.ExcludeOpeningMinutes, stamp, r.QuoteWindow.Rule)
+		reject("quote was fetched before %s plus the first %d minutes (%s): not a price (%s)", r.QuoteWindow.Open, r.QuoteWindow.ExcludeOpeningMinutes, stamp, r.QuoteWindow.Rule)
 	case !lt.Before(closeT):
-		t.rejectAs(KindQuote, "quote was fetched after the %s close (%s): not a price (%s)", r.QuoteWindow.Close, stamp, r.QuoteWindow.Rule)
+		reject("quote was fetched after the %s close (%s): not a price (%s)", r.QuoteWindow.Close, stamp, r.QuoteWindow.Rule)
 	}
 	if lt.Format("2006-01-02") != asOf.Format("2006-01-02") {
-		t.rejectAs(KindQuote, "quote was fetched in the %s session, not the as-of session %s", lt.Format("2006-01-02"), asOf.Format("2006-01-02"))
+		reject("quote was fetched in the %s session, not the as-of session %s", lt.Format("2006-01-02"), asOf.Format("2006-01-02"))
 	}
-	if qt, err := time.Parse(time.RFC3339Nano, t.QuoteTime); err != nil {
-		t.rejectAs(KindQuote, "quote has no readable updated_at (%q)", t.QuoteTime)
+	if qt, err := time.Parse(time.RFC3339Nano, quoteTime); err != nil {
+		reject("quote has no readable updated_at (%q)", quoteTime)
 	} else if q := qt.In(loc).Format("2006-01-02"); q != lt.Format("2006-01-02") {
-		t.rejectAs(KindQuote, "Robinhood's quote is from the %s session, not the %s session it was fetched in: stale", q, lt.Format("2006-01-02"))
+		reject("Robinhood's quote is from the %s session, not the %s session it was fetched in: stale", q, lt.Format("2006-01-02"))
 	}
+	return out
 }
 
 // capRule is the " (Rule N)" suffix for a cap that cites a rule, else "".
