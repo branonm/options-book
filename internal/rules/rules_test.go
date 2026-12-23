@@ -135,3 +135,23 @@ func TestPutScan(t *testing.T) {
 		t.Errorf("without put_scan: %v %+v", err, r)
 	}
 }
+
+// call_scan (item 8) is optional like put_scan, and validated the same way under its own name.
+func TestCallScan(t *testing.T) {
+	good, err := os.ReadFile(filepath.Join("..", "..", "testdata", "synthetic", filepath.FromSlash(layout.RulesFile(layout.DefaultBook))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Parse("rules.json", good)
+	if err != nil || r.CallScan == nil || !r.CallScan.StartPct.Equal(decimal.RequireFromString("0.05")) || !r.CallScan.MaxPct.Equal(decimal.RequireFromString("0.15")) {
+		t.Fatalf("synthetic call_scan: %+v %v", r.CallScan, err)
+	}
+	bad := strings.Replace(string(good), `"max_pct": "0.15",`, `"max_pct": "0.01",`, 1)
+	if _, err := Parse("rules.json", []byte(bad)); err == nil || !strings.Contains(err.Error(), "call_scan:") {
+		t.Errorf("max under start: %v, want a call_scan error", err)
+	}
+	text := regexp.MustCompile(`(?s)"call_scan": \{.*?\},\n`).ReplaceAllString(string(good), "")
+	if r, err := Parse("rules.json", []byte(text)); err != nil || r.CallScan != nil {
+		t.Errorf("without call_scan: %v %+v", err, r)
+	}
+}

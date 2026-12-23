@@ -94,6 +94,12 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"name": "get_portfolio", "inputSchema": map[string]any{"properties": map[string]any{"account_number": map[string]any{}}}},
 			map[string]any{"name": "place_option_order", "inputSchema": map[string]any{}},
 			map[string]any{"name": "cancel_option_order", "inputSchema": map[string]any{}},
+			map[string]any{"name": "preview_scan", "inputSchema": map[string]any{"properties": map[string]any{"filters": map[string]any{}, "columns": map[string]any{}}}},
+			map[string]any{"name": "get_scanner_filter_specs", "inputSchema": map[string]any{}},
+			map[string]any{"name": "create_scan", "inputSchema": map[string]any{}},
+			map[string]any{"name": "run_scan", "inputSchema": map[string]any{}},
+			map[string]any{"name": "update_scan_filters", "inputSchema": map[string]any{}},
+			map[string]any{"name": "update_scan_config", "inputSchema": map[string]any{}},
 		}
 		result = map[string]any{"tools": tools}
 	case "tools/call":
@@ -111,6 +117,10 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			} else {
 				text = `{"data":{"total_value":"1000.00"},"guide":"Values are in USD."}`
 			}
+		case "preview_scan":
+			text = `{"data":{"result":{"total_items":1,"results":[{"ticker":"AAA","columns":{"Asset type":"ETF"}}]}}}`
+		case "get_scanner_filter_specs":
+			text = `{"data":{"filters":[]}}`
 		case "get_option_orders":
 			next := "null"
 			if f.cursor == "" || p.Arguments[f.cursor] == nil {
@@ -232,5 +242,49 @@ func TestTicketReadsAreTheAllowlistAndTwoIndexReads(t *testing.T) {
 				t.Errorf("%s is on the wheel's Allowlist", n)
 			}
 		}
+	}
+}
+
+// The screener's scanner path (item 8): exactly preview_scan and get_scanner_filter_specs, only through
+// CallScanner. Call (and so rh_read, ticket and fetch_snapshot) still refuses them, and the scan tools
+// that write to the account are refused on both paths before any request.
+func TestScannerReadsAreExactlyTwoAndOnlyThroughCallScanner(t *testing.T) {
+	if fmt.Sprint(ScannerReads) != "[preview_scan get_scanner_filter_specs]" {
+		t.Fatalf("scanner reads %v", ScannerReads)
+	}
+	if CheckAllowlist([]string{"preview_crypto_order"}) == nil || CheckAllowlist([]string{"preview_scan"}) == nil {
+		t.Error("the preview_ prefix rule was loosened")
+	}
+	f := &fakeServer{t: t}
+	c := client(t, f)
+	ctx := context.Background()
+	for _, tool := range []string{"create_scan", "run_scan", "update_scan_filters", "update_scan_config", "preview_crypto_order", "get_portfolio"} {
+		if _, err := c.CallScanner(ctx, tool, nil); err == nil || !strings.Contains(err.Error(), "not a scanner read") {
+			t.Errorf("CallScanner(%s): %v", tool, err)
+		}
+	}
+	for _, tool := range ScannerReads {
+		if Allowed(tool) || TicketAllowed(tool) {
+			t.Errorf("%s is callable outside CallScanner", tool)
+		}
+		if _, err := c.Call(ctx, tool, nil); err == nil || !strings.Contains(err.Error(), "allowlist") {
+			t.Errorf("Call(%s): %v", tool, err)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("refused tools reached the server: %v", f.calls)
+	}
+	r, err := c.CallScanner(ctx, "preview_scan", map[string]any{"filters": []any{}})
+	if err != nil || !strings.Contains(string(r.Body), `"Asset type":"ETF"`) {
+		t.Fatalf("preview_scan: %v %v", r, err)
+	}
+	if _, err := c.CallScanner(ctx, "get_scanner_filter_specs", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := c.Params(ctx, "preview_scan"); err != nil || fmt.Sprint(p) != "[columns filters]" {
+		t.Errorf("preview_scan's schema not remembered: %v %v", p, err)
+	}
+	if p, _ := c.Params(ctx, "create_scan"); p != nil {
+		t.Errorf("create_scan's schema remembered: %v", p)
 	}
 }
