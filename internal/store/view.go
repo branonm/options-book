@@ -73,6 +73,11 @@ func (r *reader) load() error {
 	if r.corr, err = LoadCorrections(r.ctx, r.db); err != nil {
 		return err
 	}
+	// Screen runs (item 8) are read by their own tools, not through the layout,
+	// but a store whose runs fail their checks is refused like any other.
+	if _, _, err := ScreenRuns(r.ctx, r.db); err != nil {
+		return err
+	}
 	if err := r.loadExpirations(); err != nil {
 		return err
 	}
