@@ -383,7 +383,7 @@ func TestRHRead(t *testing.T) {
 	}
 	// Nothing outside the read lists reaches Robinhood, even though it offers them.
 	before := len(f.calls)
-	for _, tool := range []string{"place_option_order", "cancel_option_order", "search", "get_watchlists"} {
+	for _, tool := range []string{"place_option_order", "cancel_option_order", "search", "get_watchlists", "preview_scan", "get_scanner_filter_specs", "create_scan"} {
 		if o := callTool(t, cs, "rh_read", map[string]any{"tool": tool}); !o.isError || !strings.Contains(o.text, "not a read-only tool") {
 			t.Errorf("rh_read %s: %+v", tool, o)
 		}

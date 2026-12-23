@@ -69,6 +69,18 @@ func TicketReads() []string {
 // TicketAllowed reports whether the ticket tool may call the tool.
 func TicketAllowed(name string) bool { return slices.Contains(TicketReads(), name) }
 
+// ScannerReads are the two scanner tools the underlying screener may call (item 8), and nothing
+// else may: preview_scan runs filters against market data without saving a scan, and
+// get_scanner_filter_specs lists the filters. preview_scan's name starts with a mutating prefix,
+// so it can never pass CheckAllowlist and is not on Allowlist or AdHoc: Call, rh_read, ticket and
+// fetch_snapshot all refuse it. Only CallScanner calls these, and init panics if the list is ever
+// anything but exactly these two. create_scan, run_scan and update_scan_* write to the account and
+// are never callable.
+var ScannerReads = []string{"preview_scan", "get_scanner_filter_specs"}
+
+// ScannerAllowed reports whether CallScanner may call the tool.
+func ScannerAllowed(name string) bool { return slices.Contains(ScannerReads, name) }
+
 // MutatingPrefixes start the name of every Robinhood tool that can change
 // something (rhprobe listed 36). None may be on Allowlist.
 var MutatingPrefixes = []string{
@@ -86,6 +98,14 @@ func init() {
 	for _, n := range TicketIndexReads {
 		if !slices.Contains(AdHoc, n) {
 			panic(n + " is a ticket read and must be callable by name")
+		}
+	}
+	if fmt.Sprint(ScannerReads) != "[preview_scan get_scanner_filter_specs]" {
+		panic(fmt.Sprintf("rhmcp: the scanner list must be exactly preview_scan and get_scanner_filter_specs, not %v", ScannerReads))
+	}
+	for _, n := range ScannerReads {
+		if Allowed(n) {
+			panic(n + " is a scanner read and must not be on Allowlist or AdHoc")
 		}
 	}
 }
@@ -165,6 +185,18 @@ func (c *Client) Call(ctx context.Context, tool string, args map[string]any) (*R
 	if !Allowed(tool) {
 		return nil, fmt.Errorf("rhmcp: %s is not on the read-only allowlist; refused", tool)
 	}
+	return c.call(ctx, tool, args)
+}
+
+// CallScanner calls one of ScannerReads, and nothing else: the screener's only way to the scanner.
+func (c *Client) CallScanner(ctx context.Context, tool string, args map[string]any) (*Response, error) {
+	if !ScannerAllowed(tool) {
+		return nil, fmt.Errorf("rhmcp: %s is not a scanner read; refused", tool)
+	}
+	return c.call(ctx, tool, args)
+}
+
+func (c *Client) call(ctx context.Context, tool string, args map[string]any) (*Response, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.start(ctx); err != nil {
@@ -296,7 +328,7 @@ func (c *Client) start(ctx context.Context) error {
 	}
 	c.schemas = map[string]map[string]any{}
 	for _, t := range tl.Result.Tools {
-		if Allowed(t.Name) { // only the read tools are remembered at all
+		if Allowed(t.Name) || ScannerAllowed(t.Name) { // only the read tools are remembered at all
 			c.schemas[t.Name] = t.InputSchema.Properties
 		}
 	}

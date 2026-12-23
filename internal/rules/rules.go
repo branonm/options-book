@@ -38,7 +38,7 @@ type Rules struct {
 	// CallScan is optional for the same reason: the screener's covered-call mode (item 8) refuses a book
 	// without it. It bounds the call strikes quoted above spot, with the same meaning as PutScan.
 	CallScan *PutScan `json:"call_scan"`
-	LotSize struct {
+	LotSize  struct {
 		SharesPerContract int64 `json:"shares_per_contract"`
 	} `json:"lot_size"`
 	DeltaBands struct {
