@@ -152,6 +152,7 @@ numeric rules (`rules.json`). The files shipped here are examples; every value i
 cmd/ob                   the CLI
 cmd/ob-mcp               the MCP server (read and write tools over the store)
 cmd/agent-tools          the paper-trading agent tools (Alpaca paper only)
+cmd/ob-screen            the underlying screener's runner (read-only Robinhood pulls; no order path)
 internal/ledger          order history → legs, premium, breakevens (pure math)
 internal/strategy/wheel  the domain model: Book → Pool → Account → Block → ShortCall/ShortPut → Closer
 internal/rules           books/<book>/rules.json, validated on load
