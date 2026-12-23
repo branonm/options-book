@@ -259,92 +259,10 @@ type fetchedPuts struct {
 	notes    []string
 }
 
-// scanPuts quotes the strikes within scan.StartPct of out.spot through quote, widens to MaxPct only if the delta band
-// is not bracketed (quoting just the strikes not yet quoted), says so in out.notes if it still is not, and sets
-// out.opts, out.lo and out.hi. Live and stored-quote mode share it, so they choose the same strikes.
-func scanPuts(out *fetchedPuts, insts []*snapshot.Option, sym string, scan rules.PutScan, band rules.Band, quote func(ids []string) error) error {
-	quoted := map[string]bool{}
-	pull := func(lo, hi decimal.Decimal) error {
-		var ids []string
-		for _, o := range insts {
-			k, err := decimal.NewFromString(o.Instrument.Strike.Text)
-			if err != nil || k.LessThan(lo) || k.GreaterThan(hi) || quoted[o.Instrument.ID] {
-				continue
-			}
-			ids = append(ids, o.Instrument.ID)
-		}
-		if len(quoted)+len(ids) > recMaxContracts {
-			return fmt.Errorf("%d contracts to quote, over %d; narrow min_dte/max_dte", len(quoted)+len(ids), recMaxContracts)
-		}
-		if err := quote(ids); err != nil {
-			return err
-		}
-		for _, id := range ids {
-			quoted[id] = true
-		}
-		return nil
-	}
-	collect := func() []*snapshot.Option {
-		var os []*snapshot.Option
-		for _, o := range insts {
-			if quoted[o.Instrument.ID] && o.Quote.InstrumentID != "" {
-				os = append(os, o)
-			}
-		}
-		return os
-	}
-	out.lo, out.hi = strikeBand(out.spot, scan.StartPct)
-	if err := pull(out.lo, out.hi); err != nil {
-		return err
-	}
-	if missing := unbracketed(collect(), out.expiries, band); len(missing) > 0 {
-		out.widened = true
-		out.lo, out.hi = strikeBand(out.spot, scan.MaxPct)
-		if err := pull(out.lo, out.hi); err != nil {
-			return err
-		}
-		if missing := unbracketed(collect(), out.expiries, band); len(missing) > 0 {
-			out.notes = append(out.notes, fmt.Sprintf("%s: the delta band %s–%s is not bracketed at %s even at ±%s%% of spot, so a better strike may lie outside the strikes quoted.",
-				sym, band.Min, band.Max, strings.Join(missing, ", "), scan.MaxPct.Shift(2).String()))
-		}
-	}
-	out.opts = collect()
-	if len(out.opts) == 0 {
-		return fmt.Errorf("no quotes between $%s and $%s", out.lo, out.hi)
-	}
-	return nil
-}
-
 // strikeBand is the strikes within pct of spot, whole cents.
 func strikeBand(spot, pct decimal.Decimal) (lo, hi decimal.Decimal) {
 	one := decimal.NewFromInt(1)
 	return spot.Mul(one.Sub(pct)).Round(2), spot.Mul(one.Add(pct)).Round(2)
-}
-
-// unbracketed lists the expirations where the quoted puts do not include both a delta above the band's maximum
-// and one under its minimum, so the band's edges are not both known to lie inside the strikes quoted.
-func unbracketed(opts []*snapshot.Option, expiries []string, band rules.Band) []string {
-	above, below := map[string]bool{}, map[string]bool{}
-	for _, o := range opts {
-		d, err := decimal.NewFromString(o.Quote.Delta.Text)
-		if err != nil {
-			continue
-		}
-		d = d.Abs()
-		if d.GreaterThan(band.Max) {
-			above[o.Instrument.Expiry] = true
-		}
-		if d.LessThan(band.Min) {
-			below[o.Instrument.Expiry] = true
-		}
-	}
-	var out []string
-	for _, e := range expiries {
-		if !above[e] || !below[e] {
-			out = append(out, e)
-		}
-	}
-	return out
 }
 
 // fetchPuts pulls the chain, the underlying's quote, the put instruments at the monthly expirations in the window
@@ -421,3 +339,29 @@ func (s *tools) fetchPuts(ctx context.Context, rc *rhmcp.Client, dec broker.Deco
 	}
 	return out, nil
 }
+
+// scanPuts quotes the strikes within scan.StartPct of out.spot through quote, widens to MaxPct only if the delta band
+// is not bracketed (quoting just the strikes not yet quoted), says so in out.notes if it still is not, and sets
+// out.opts, out.lo and out.hi. Live and stored-quote mode share it (through rhfetch.Scan, which the screener uses
+// too), so they choose the same strikes.
+func scanPuts(out *fetchedPuts, insts []*snapshot.Option, sym string, scan rules.PutScan, band rules.Band, quote func(ids []string) error) error {
+	var first, wider rhfetch.Range
+	first.Lo, first.Hi = strikeBand(out.spot, scan.StartPct)
+	wider.Lo, wider.Hi = strikeBand(out.spot, scan.MaxPct)
+	got, err := rhfetch.Scan(insts, out.expiries, band, first, wider, recMaxContracts, quote)
+	if err != nil {
+		return err
+	}
+	out.lo, out.hi, out.widened = got.Range.Lo, got.Range.Hi, got.Widened
+	if len(got.Missing) > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%s: the delta band %s–%s is not bracketed at %s even at ±%s%% of spot, so a better strike may lie outside the strikes quoted.",
+			sym, band.Min, band.Max, strings.Join(got.Missing, ", "), scan.MaxPct.Shift(2).String()))
+	}
+	out.opts = got.Opts
+	if len(out.opts) == 0 {
+		return fmt.Errorf("no quotes between $%s and $%s", out.lo, out.hi)
+	}
+	return nil
+}
+
+var unbracketed = rhfetch.Unbracketed
