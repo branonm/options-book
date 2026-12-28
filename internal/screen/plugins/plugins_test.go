@@ -394,3 +394,22 @@ func TestChooseExpiry(t *testing.T) {
 		t.Error("weeklies only gave an expiry")
 	}
 }
+
+// A band no quoted strike falls in (XLU on 2026-12-28: the $45 call at Δ0.360, the $46 at Δ0.221): the mode
+// fails the candidate, naming the band and the strikes quoted as prices, not Robinhood's raw text.
+func TestNoStrikeInBandNamesItPlainly(t *testing.T) {
+	r := syntheticRules(t)
+	r.DeltaBands.CoveredCall.Min, r.DeltaBands.CoveredCall.Max = decimal.RequireFromString("0.31"), decimal.RequireFromString("0.34")
+	rh := &fakeRH{now: runAt}
+	f := &Fetcher{C: rh, Scanner: rh.Call, DB: store.NewMem()}
+	env := screen.Env{Now: runAt, Rules: r}
+	in, err := f.Fetch(context.Background(), syntheticScreen(t), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &optionMode{kind: ModeCoveredCall, p: modeParams{MinDTE: 21}}
+	_, v := m.Target(screen.Candidate{Symbol: "AAA"}, env, in)
+	if v.Status != screen.Fail || !strings.Contains(v.Reason, "band 0.31–0.34") || !strings.Contains(v.Reason, "strikes $50–$") || strings.Contains(v.Reason, ".0000") {
+		t.Errorf("%+v", v)
+	}
+}

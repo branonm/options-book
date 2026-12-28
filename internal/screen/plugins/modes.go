@@ -124,7 +124,7 @@ func (m *optionMode) Target(c screen.Candidate, env screen.Env, in *screen.Input
 	}
 	if len(in_) == 0 {
 		return nil, screen.Failed("no %s at %s has |Δ| in the %s band %s–%s (%d quoted, strikes $%s–$%s)",
-			plan.Right, exp, m.kind, band.Min, band.Max, len(opts), opts[0].opt.Instrument.Strike.Text, opts[len(opts)-1].opt.Instrument.Strike.Text)
+			plan.Right, exp, m.kind, band.Min.StringFixed(2), band.Max.StringFixed(2), len(opts), num(opts[0].opt.Instrument.Strike.Text), num(opts[len(opts)-1].opt.Instrument.Strike.Text))
 	}
 	sort.SliceStable(in_, func(a, b int) bool {
 		x, y := in_[a], in_[b]
