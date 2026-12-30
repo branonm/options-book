@@ -115,7 +115,9 @@ resource "google_cloud_run_v2_service" "mcp" {
     containers {
       image = var.image
       resources {
-        limits   = { cpu = "1", memory = "256Mi" }
+        # 512Mi: verify holds two exports of the store in memory, and screen runs grow it
+        # about 3.2 MB each (item 8, measured 12/28).
+        limits   = { cpu = "1", memory = "512Mi" }
         cpu_idle = true
       }
       env {
