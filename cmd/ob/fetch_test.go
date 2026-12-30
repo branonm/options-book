@@ -156,7 +156,7 @@ func (f *fakeRH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"get_indexes":            {"symbols": map[string]any{"type": "string"}},
 			"get_index_historicals":  {"instrument_ids": map[string]any{"type": []any{"null", "array"}}},
 		}
-		for _, n := range append(append(append([]string{}, rhmcp.Allowlist...), rhmcp.AdHoc...), "place_option_order", "cancel_option_order", "search") {
+		for _, n := range append(append(append([]string{}, rhmcp.Allowlist...), rhmcp.AdHoc...), append(rhmcp.ScannerReads, "place_option_order", "cancel_option_order", "search")...) {
 			p := props[n]
 			if p == nil {
 				p = map[string]any{}
@@ -210,6 +210,7 @@ func fetchSession(t *testing.T, fsys fs.FS, from string) (*mcp.ClientSession, st
 	obmcp.Register(server, &obmcp.Deps{
 		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accts, AccountsSHA: asha, DB: db, Spec: "memory", Commit: "test", CacheTTL: time.Hour, Now: clock,
 		Vault: v, Robinhood: cred.NewRobinhood(nil, clock), AlpacaPaper: cred.NewAlpacaPaper(nil),
+		Screens:      testScreens(t),
 		RobinhoodMCP: srv.URL, RobinhoodHTTP: srv.Client(),
 	})
 	ct, st := mcp.NewInMemoryTransports()

@@ -64,3 +64,64 @@ func TestBucketConfigFailsClosed(t *testing.T) {
 		t.Fatalf("a book without rules.json must be an error, got %v", err)
 	}
 }
+
+// Screens (item 8, step 3): a bucket without screens/ is valid; one with a screen.json loads it with its
+// sha256; one that doesn't parse, or names itself differently, stops startup and refuses a reload.
+func TestBucketConfigScreens(t *testing.T) {
+	ctx := context.Background()
+	emb, err := embeddedConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := func() fakeObjects {
+		f := fakeObjects{layout.AccountsConfig: string(emb.Accounts)}
+		for n, b := range emb.Books {
+			f[layout.BookFile(n)] = string(b.Book)
+			f[layout.RulesFile(n)] = string(b.Rules)
+		}
+		return f
+	}
+	cs, err := bucketConfig(ctx, base(), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := buildConfig(cs)
+	if err != nil || len(cfg.Screens) != 0 {
+		t.Fatalf("no screens/: %v, %d screens", err, len(cfg.Screens))
+	}
+
+	f := base()
+	f[layout.ScreenConfig("ira-wheel")] = string(emb.Screens["ira-wheel"])
+	if cs, err = bucketConfig(ctx, f, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = buildConfig(cs); err != nil || cfg.Screens["ira-wheel"] == nil || !strings.Contains(cs.Origin, "screens/ira-wheel/screen.json#7") {
+		t.Fatalf("a screen: %v, %+v, origin %q", err, cfg.Screens, cs.Origin)
+	}
+
+	for body, want := range map[string]string{
+		`{"name":"ira-wheel","universe":[{"source":"nope"}],"modes":[{"mode":"covered_call","params":{"min_dte":21}}]}`: "nope",
+		strings.Replace(string(emb.Screens["ira-wheel"]), `"name": "ira-wheel"`, `"name": "other"`, 1):                  `names itself "other"`,
+	} {
+		f[layout.ScreenConfig("ira-wheel")] = body
+		cs, err := bucketConfig(ctx, f, "b")
+		if err == nil {
+			_, err = buildConfig(cs)
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want an error with %q, got %v", body[:40], want, err)
+		}
+	}
+}
+
+// The compiled-in configuration carries the synthetic screen.
+func TestEmbeddedConfigHasTheSyntheticScreen(t *testing.T) {
+	cs, err := embeddedConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := buildConfig(cs)
+	if err != nil || cfg.Screens["ira-wheel"] == nil {
+		t.Fatalf("%v %+v", err, cfg.Screens)
+	}
+}

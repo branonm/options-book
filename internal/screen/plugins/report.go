@@ -95,6 +95,11 @@ func Report(w io.Writer, run store.ScreenRun, stored []store.ScreenCandidate, ca
 		snap = "none"
 	}
 	p("%s run, as of %s; %d candidates from %d stored responses; held symbols from snapshot %s.\n", run.Trigger, run.AsOf, len(cands), len(run.Inputs), snap)
+	if req, err := screen.ParseRequest(run.Request); err != nil {
+		return err
+	} else if req != nil {
+		p("%s\n", requestLine(req))
+	}
 	if run.Truncated {
 		p("**The universe was truncated:** a source matched more symbols than it returned.\n")
 	}
@@ -263,8 +268,11 @@ func modeTable(p func(string, ...any), mode string, cands []screen.CandidateResu
 			var parts []string
 			for _, x := range s.Parts {
 				yes := "no"
-				if x.Note == "covers one lot" {
+				if strings.HasPrefix(x.Note, "covers one lot") {
 					yes = "yes"
+				}
+				if strings.HasSuffix(x.Note, "(cash given)") {
+					yes += " (cash given)"
 				}
 				parts = append(parts, x.Name+" "+yes)
 			}
@@ -313,4 +321,22 @@ func modeTable(p func(string, ...any), mode string, cands []screen.CandidateResu
 	for _, n := range notes {
 		p("\n%s\n", n)
 	}
+}
+
+// requestLine says what an on-demand run asked for, beyond the screen as configured.
+func requestLine(r *screen.Request) string {
+	s := "On request: " + strings.Join(r.Symbols, ", ") + " in place of the screen's universe"
+	if r.IncludeSingleAsset {
+		s += "; single-asset funds included"
+	}
+	var accts []string
+	for a := range r.Cash {
+		accts = append(accts, a)
+	}
+	sort.Strings(accts)
+	for _, a := range accts {
+		v, _ := r.CashFor(a)
+		s += fmt.Sprintf("; %s cash given as %s", a, format.USD(v))
+	}
+	return s + "."
 }

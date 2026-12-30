@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -19,6 +20,7 @@ import (
 	"github.com/branonm/options-book/internal/obmcp"
 	"github.com/branonm/options-book/internal/rag"
 	"github.com/branonm/options-book/internal/rules"
+	"github.com/branonm/options-book/internal/screen"
 	"github.com/branonm/options-book/internal/store"
 	"github.com/branonm/options-book/internal/strategy"
 )
@@ -71,20 +73,20 @@ type Session struct {
 	Commit       string
 }
 
-// ConfigDir reads accounts.json and books/<book>/{book,rules}.json from fsys,
+// parseConfig reads accounts.json, books/<book>/{book,rules}.json and any screens/<name>/screen.json from fsys,
 // the way the server parses them at startup.
-func parseConfig(fsys fs.FS) (map[string]*obmcp.BookConfig, *config.Accounts, string, error) {
+func parseConfig(fsys fs.FS) (map[string]*obmcp.BookConfig, *config.Accounts, string, map[string]*screen.Screen, error) {
 	ab, err := fs.ReadFile(fsys, layout.AccountsConfig)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", nil, err
 	}
 	accts, err := config.ParseAccounts(layout.AccountsConfig, ab)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", nil, err
 	}
 	ents, err := fs.ReadDir(fsys, layout.BooksDir)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", nil, err
 	}
 	bks := map[string]*obmcp.BookConfig{}
 	for _, e := range ents {
@@ -94,31 +96,55 @@ func parseConfig(fsys fs.FS) (map[string]*obmcp.BookConfig, *config.Accounts, st
 		name := e.Name()
 		bb, err := fs.ReadFile(fsys, layout.BookFile(name))
 		if err != nil {
-			return nil, nil, "", err
+			return nil, nil, "", nil, err
 		}
 		rb, err := fs.ReadFile(fsys, layout.RulesFile(name))
 		if err != nil {
-			return nil, nil, "", err
+			return nil, nil, "", nil, err
 		}
 		cfg, err := config.ParseBook(name, layout.BookFile(name), bb, accts)
 		if err != nil {
-			return nil, nil, "", err
+			return nil, nil, "", nil, err
 		}
 		bc := &obmcp.BookConfig{Name: name, Cfg: cfg, BookSHA: store.SHA256(bb), RulesSHA: store.SHA256(rb)}
 		// As cmd/ob-mcp's buildConfig does: a spreads book carries its own rules.
 		if cfg.Strategy == strategy.Spreads {
 			if bc.Spreads, err = rules.ParseSpreads(layout.RulesFile(name), rb); err != nil {
-				return nil, nil, "", err
+				return nil, nil, "", nil, err
 			}
 		} else if bc.Rules, err = rules.Parse(layout.RulesFile(name), rb); err != nil {
-			return nil, nil, "", err
+			return nil, nil, "", nil, err
 		}
 		bks[name] = bc
 	}
 	if bks[layout.DefaultBook] == nil {
-		return nil, nil, "", fmt.Errorf("the default book %q is not in the configuration", layout.DefaultBook)
+		return nil, nil, "", nil, fmt.Errorf("the default book %q is not in the configuration", layout.DefaultBook)
 	}
-	return bks, accts, store.SHA256(ab), nil
+	// Screens are optional, as on the server; one that does not parse is an error.
+	scs := map[string]*screen.Screen{}
+	sents, err := fs.ReadDir(fsys, layout.ScreensDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, "", nil, err
+	}
+	for _, e := range sents {
+		if !e.IsDir() {
+			continue
+		}
+		p := layout.ScreenConfig(e.Name())
+		b, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil, nil, "", nil, err
+		}
+		s, err := screen.Parse(p, b)
+		if err != nil {
+			return nil, nil, "", nil, err
+		}
+		if s.Name != e.Name() {
+			return nil, nil, "", nil, fmt.Errorf("%s names itself %q", p, s.Name)
+		}
+		scs[e.Name()] = s
+	}
+	return bks, accts, store.SHA256(ab), scs, nil
 }
 
 // DataSource says where a session's snapshots come from.
@@ -169,7 +195,7 @@ func NewSession(ctx context.Context, ds DataSource) (*Session, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("an export tree needs a config tree beside it")
 	}
-	bks, accts, asha, err := parseConfig(cfg)
+	bks, accts, asha, scs, err := parseConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +208,7 @@ func NewSession(ctx context.Context, ds DataSource) (*Session, error) {
 	// are not even registered, and a write tool that is registered is filtered
 	// out below.
 	obmcp.Register(server, &obmcp.Deps{
-		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accts, AccountsSHA: asha,
+		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accts, AccountsSHA: asha, Screens: scs,
 		DB: db, Spec: "memory-eval", Commit: commit, CacheTTL: 24 * time.Hour,
 		Replay: replay,
 		Search: &obmcp.SearchDeps{Index: index, Embedder: embedder},

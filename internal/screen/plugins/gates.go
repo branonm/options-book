@@ -80,14 +80,15 @@ func (etfOnly) Check(s screen.Subject, _ screen.Env, in *screen.Inputs) screen.V
 }
 
 // singleAsset drops single-commodity and single-crypto funds unless Include is set (11/24): an explicit
-// list, then case-insensitive patterns on the scanner's fund name. A basket (GDX, SILJ) is not one.
+// list, then case-insensitive patterns on the scanner's fund name. A basket (GDX, SILJ) is not one. An
+// on-demand run's include_single_asset sets Include for that run.
 type singleAsset struct {
 	Symbols  []string `json:"symbols"`
 	Patterns []string `json:"patterns"`
 	Include  bool     `json:"include"`
 }
 
-func (g singleAsset) Check(s screen.Subject, _ screen.Env, in *screen.Inputs) screen.Verdict {
+func (g singleAsset) Check(s screen.Subject, env screen.Env, in *screen.Inputs) screen.Verdict {
 	sym := s.Candidate.Symbol
 	why := ""
 	for _, x := range g.Symbols {
@@ -113,7 +114,7 @@ func (g singleAsset) Check(s screen.Subject, _ screen.Env, in *screen.Inputs) sc
 	switch {
 	case why == "":
 		return screen.Passed()
-	case g.Include:
+	case g.Include || (env.Request != nil && env.Request.IncludeSingleAsset):
 		return screen.Verdict{Status: screen.Pass, Reason: "single-asset fund, shown on request: " + why}
 	}
 	return screen.Failed("single-asset fund: %s (shown only on request)", why)

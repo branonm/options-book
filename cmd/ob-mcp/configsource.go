@@ -15,24 +15,33 @@ import (
 	"github.com/branonm/options-book/books"
 	configfiles "github.com/branonm/options-book/config"
 	"github.com/branonm/options-book/internal/layout"
+	"github.com/branonm/options-book/screens"
 )
 
 // bookFiles is one book's two configuration files.
 type bookFiles struct{ Book, Rules []byte }
 
-// configSet is everything the server's configuration is made of: accounts.json
-// and every book's book.json and rules.json. Origin says where it came from
+// configSet is everything the server's configuration is made of: accounts.json,
+// every book's book.json and rules.json, and every screen's screen.json. Origin says where it came from
 // and is logged at startup.
 type configSet struct {
 	Accounts []byte
 	Books    map[string]bookFiles
+	Screens  map[string][]byte // screens/<name>/screen.json by name; none is valid
 	Origin   string
 }
 
 // embeddedConfig is the configuration compiled into the binary. In the public
 // repo these are synthetic; they are what tests and local runs use.
 func embeddedConfig() (*configSet, error) {
-	cs := &configSet{Accounts: configfiles.Accounts, Books: map[string]bookFiles{}, Origin: "compiled in"}
+	cs := &configSet{Accounts: configfiles.Accounts, Books: map[string]bookFiles{}, Screens: map[string][]byte{}, Origin: "compiled in"}
+	for _, name := range screens.Names() {
+		b, err := screens.Screen(name)
+		if err != nil {
+			return nil, err
+		}
+		cs.Screens[name] = b
+	}
 	for _, name := range books.Names() {
 		bb, err := books.Book(name)
 		if err != nil {
@@ -55,12 +64,12 @@ type objectStore interface {
 	Read(ctx context.Context, name string) ([]byte, int64, error)
 }
 
-// bucketConfig reads the configuration from a bucket laid out as
-// accounts.json and books/<book>/{book,rules}.json. It fails closed: a
+// bucketConfig reads the configuration from a bucket laid out as accounts.json,
+// books/<book>/{book,rules}.json and, optionally, screens/<name>/screen.json. It fails closed: a
 // missing or unreadable object is an error, never a fallback to the compiled-in
 // defaults, so the server cannot start on the wrong accounts or rules.
 func bucketConfig(ctx context.Context, objs objectStore, bucket string) (*configSet, error) {
-	cs := &configSet{Books: map[string]bookFiles{}}
+	cs := &configSet{Books: map[string]bookFiles{}, Screens: map[string][]byte{}}
 	gens := []string{}
 	read := func(name string) ([]byte, error) {
 		b, gen, err := objs.Read(ctx, name)
@@ -97,6 +106,19 @@ func bucketConfig(ctx context.Context, objs objectStore, bucket string) (*config
 	}
 	if len(cs.Books) == 0 {
 		return nil, fmt.Errorf("config bucket %s: no books under %s/", bucket, layout.BooksDir)
+	}
+	// Screens are optional: a bucket without screens/ is valid (the screen tool then has none).
+	snames, err := objs.List(ctx, layout.ScreensDir+"/")
+	if err != nil {
+		return nil, fmt.Errorf("config bucket %s: list %s/: %w", bucket, layout.ScreensDir, err)
+	}
+	for _, n := range snames {
+		parts := strings.Split(strings.TrimPrefix(n, layout.ScreensDir+"/"), "/")
+		if len(parts) == 2 && parts[1] == layout.ScreenFileName {
+			if cs.Screens[parts[0]], err = read(layout.ScreenConfig(parts[0])); err != nil {
+				return nil, err
+			}
+		}
 	}
 	sort.Strings(gens)
 	cs.Origin = "bucket " + bucket + " (" + strings.Join(gens, ", ") + ")"

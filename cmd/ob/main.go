@@ -66,6 +66,8 @@ func main() {
 		code, err = runEval(os.Args[2:])
 	case "rag":
 		err = runRAG(os.Args[2:])
+	case "screen":
+		err = runScreen(os.Args[2:])
 	default:
 		usage()
 	}
@@ -95,6 +97,7 @@ func usage() {
   ob db check-append-only (--postgres DSN | --cloudsql INSTANCE/DATABASE/USER)   (tries UPDATE, DELETE, TRUNCATE; rolled back)
   ob db list   (--postgres DSN | --cloudsql INSTANCE/DATABASE/USER)
   ob db show   (--postgres DSN | --cloudsql INSTANCE/DATABASE/USER) --snapshot ID [--raw FILE ...]
+  ob screen show (--postgres DSN | --cloudsql INSTANCE/DATABASE/USER) [--run ID | --screen NAME] [--json]   (a stored screener run; what the screen_results tool prints)
   ob cred enroll robinhood|alpaca-paper --project ID   (sign in / paste the key; stores a new secret version)
   ob cred refresh robinhood --project ID [--force]     (refresh if under two days left; keeps at most two versions)
   ob cred status --project ID                         (version and expiry of each credential; never the secret)

@@ -69,6 +69,9 @@ type Env struct {
 	Rules *rules.Rules
 	// Held are the symbols the book holds in the run's snapshot, sorted: the book source names them.
 	Held []string
+	// Request is an on-demand run's own parameters (the screen tool); nil for the screen as configured.
+	// It is stored with the run, so a replay applies it too.
+	Request *Request
 }
 
 // Input is one stored response a run reads.

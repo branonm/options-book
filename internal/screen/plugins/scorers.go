@@ -3,6 +3,7 @@ package plugins
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -157,7 +158,8 @@ func (g correlation) Score(s screen.Subject, env screen.Env, in *screen.Inputs) 
 
 // lotCost is one lot's cost: 100 × spot for a covered call (the shares), 100 × strike for an
 // acquisition put (the collateral). One part per account: its buying power from the run's
-// get_portfolio, and whether that covers a lot. Shown, never a gate, and never in the diff (P1).
+// get_portfolio (or the cash an on-demand run gave), and whether that covers a lot. Shown, never a
+// gate, and never in the diff (P1).
 type lotCost struct{}
 
 func (lotCost) Score(s screen.Subject, env screen.Env, in *screen.Inputs) screen.Metric {
@@ -176,19 +178,43 @@ func (lotCost) Score(s screen.Subject, env screen.Env, in *screen.Inputs) screen
 		m.Note = err.Error()
 		return m
 	}
+	// Every account with a stored portfolio or cash the request gave, by name.
+	stored := map[string]screen.Input{}
 	for _, i := range in.WithPrefix("portfolio/") {
-		acct := strings.TrimPrefix(i.Name, "portfolio/")
-		b, err := d.Balance(i.Name, i.Body)
-		bp, perr := decimal.NewFromString(b.BuyingPower.Text)
-		switch {
-		case err != nil || perr != nil:
-			m.Parts = append(m.Parts, screen.Part{Name: acct, Note: "no buying power in the stored portfolio"})
-		case bp.GreaterThanOrEqual(lot):
-			m.Parts = append(m.Parts, screen.Part{Name: acct, Value: dp(bp), Note: "covers one lot"})
-		default:
-			m.Parts = append(m.Parts, screen.Part{Name: acct, Value: dp(bp), Note: "does not cover one lot"})
+		stored[strings.TrimPrefix(i.Name, "portfolio/")] = i
+	}
+	var accts []string
+	for a := range stored {
+		accts = append(accts, a)
+	}
+	if env.Request != nil {
+		for a := range env.Request.Cash {
+			if _, ok := stored[a]; !ok {
+				accts = append(accts, a)
+			}
 		}
-		m.Inputs = append(m.Inputs, i.Name)
+	}
+	sort.Strings(accts)
+	for _, acct := range accts {
+		bp, given := env.Request.CashFor(acct)
+		suffix := " (cash given)"
+		if !given {
+			suffix = ""
+			i := stored[acct]
+			b, err := d.Balance(i.Name, i.Body)
+			v, perr := decimal.NewFromString(b.BuyingPower.Text)
+			if err != nil || perr != nil {
+				m.Parts = append(m.Parts, screen.Part{Name: acct, Note: "no buying power in the stored portfolio"})
+				continue
+			}
+			bp = v
+			m.Inputs = append(m.Inputs, i.Name)
+		}
+		if bp.GreaterThanOrEqual(lot) {
+			m.Parts = append(m.Parts, screen.Part{Name: acct, Value: dp(bp), Note: "covers one lot" + suffix})
+		} else {
+			m.Parts = append(m.Parts, screen.Part{Name: acct, Value: dp(bp), Note: "does not cover one lot" + suffix})
+		}
 	}
 	return m
 }

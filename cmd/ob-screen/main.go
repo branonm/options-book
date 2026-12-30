@@ -23,18 +23,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"sort"
 	"time"
 
 	"github.com/branonm/options-book/internal/config"
 	"github.com/branonm/options-book/internal/cred"
 	"github.com/branonm/options-book/internal/layout"
-	"github.com/branonm/options-book/internal/report"
 	"github.com/branonm/options-book/internal/rhmcp"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/screen"
 	"github.com/branonm/options-book/internal/screen/plugins"
-	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store"
 )
 
@@ -129,30 +126,10 @@ func run(ctx context.Context, args []string, get func(string) string, stdout, st
 	if err != nil {
 		return err
 	}
-	pid, err := snapshot.ParseID(*snapID)
+	heldList, caps, err := plugins.FromSnapshot(src, cfg.book, cfg.rules, *snapID)
 	if err != nil {
 		return err
 	}
-	at := src.At(*snapID)
-	at.Broker = cfg.book.Source()
-	_, wb, err := report.Assemble(cfg.book, at, pid.Date)
-	if err != nil {
-		return err
-	}
-	held := map[string]bool{}
-	for _, a := range wb.Accounts() {
-		for _, b := range a.Blocks {
-			held[b.Symbol] = true
-		}
-		for _, p := range a.Puts {
-			held[p.Leg.Key.Symbol] = true
-		}
-	}
-	var heldList []string
-	for s := range held {
-		heldList = append(heldList, s)
-	}
-	sort.Strings(heldList)
 
 	rc, err := robinhood(ctx, get("PROJECT_ID"))
 	if err != nil {
@@ -172,7 +149,7 @@ func run(ctx context.Context, args []string, get func(string) string, stdout, st
 	if err != nil {
 		return err
 	}
-	return plugins.Report(stdout, runRec, cands, plugins.CapRows(wb, cfg.rules))
+	return plugins.Report(stdout, runRec, cands, caps)
 }
 
 func openStore(ctx context.Context, get func(string) string) (store.DB, string, error) {

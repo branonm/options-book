@@ -62,6 +62,10 @@ type ScreenRun struct {
 	Truncated   bool   // a universe source returned less than matched
 	Inputs      []ScreenInput
 	Diff        string // the new-candidate diff as JSON text; "" until step 4 computes one
+	// Request is an on-demand run's own parameters as JSON text (named symbols, cash given,
+	// single-asset funds included); "" for a run of the screen as configured. Written only when set,
+	// so a record without one reads as it always did.
+	Request string
 
 	Candidates    int64
 	CandidatesSHA string
@@ -133,18 +137,22 @@ func (r ScreenRun) doc() (Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Doc{
+	d := Doc{
 		"screen": r.Screen, "trigger": r.Trigger, "config_sha256": r.ConfigSHA, "rules_sha256": r.RulesSHA,
 		"book_sha256": r.BookSHA, "accounts_sha256": r.AccountsSHA, "tool_commit": r.Commit, "snapshot_id": r.SnapshotID,
 		"as_of": r.AsOf, "started_at": r.StartedAt, "finished_at": r.FinishedAt, "truncated": r.Truncated,
 		"inputs": string(in), "diff": r.Diff, "candidates": r.Candidates, "candidates_sha256": r.CandidatesSHA,
-	}, nil
+	}
+	if r.Request != "" {
+		d["request"] = r.Request
+	}
+	return d, nil
 }
 
 var screenRunFields = map[string]bool{"screen": true, "trigger": true, "config_sha256": true, "rules_sha256": true,
 	"book_sha256": true, "accounts_sha256": true, "tool_commit": true, "snapshot_id": true, "as_of": true,
 	"started_at": true, "finished_at": true, "truncated": true, "inputs": true, "diff": true, "candidates": true,
-	"candidates_sha256": true}
+	"candidates_sha256": true, "request": true}
 
 func parseScreenRun(it Item) (ScreenRun, error) {
 	for k := range it.Doc {
@@ -171,6 +179,11 @@ func parseScreenRun(it Item) (ScreenRun, error) {
 	}
 	if r.Candidates, err = i64(it.Doc, "candidates"); err != nil {
 		return r, err
+	}
+	if _, ok := it.Doc["request"]; ok {
+		if r.Request, err = str(it.Doc, "request"); err != nil {
+			return r, err
+		}
 	}
 	in, err := str(it.Doc, "inputs")
 	if err != nil {
@@ -210,6 +223,9 @@ func checkScreenRun(r ScreenRun, cands []ScreenCandidate, stored func(string) bo
 	}
 	if r.Diff != "" && !json.Valid([]byte(r.Diff)) {
 		return fmt.Errorf("diff is not JSON")
+	}
+	if r.Request != "" && !json.Valid([]byte(r.Request)) {
+		return fmt.Errorf("request is not JSON")
 	}
 	names := map[string]bool{}
 	for _, in := range r.Inputs {
