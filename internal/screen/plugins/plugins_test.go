@@ -3,8 +3,6 @@ package plugins
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,32 +17,18 @@ import (
 	"github.com/branonm/options-book/internal/rhmcp"
 	"github.com/branonm/options-book/internal/rules"
 	"github.com/branonm/options-book/internal/screen"
+	"github.com/branonm/options-book/internal/screen/screentest"
 	"github.com/branonm/options-book/internal/store"
 )
 
-// A synthetic market, every value invented. Every underlying is at $50 with $1 strikes; a call's
-// |Δ| is 0.50 − 0.05 per dollar above spot and a put's 0.50 − 0.05 per dollar below, so the synthetic
-// covered-call band 0.20–0.40 (midpoint 0.30) puts the target at the $54 call and the acquisition band
-// 0.35–0.45 holds the $49, $48 and $47 puts. The scenarios:
-//
-//	AAA  an ETF that passes everything
-//	BBB  P2: the $54 call nearest the target has OI 40, so the mode takes the next strike and lists it
-//	CCC  a stock: etf_only fails it
-//	DDD  held, and a "Gold Trust": single_asset fails it, and it is still scored
-//	EEE  every in-band strike under the OI floor: the mode judges the nearest and the gate fails it
-//	FFF  rejected with no expiry
-//	GGG  rejected, but the rejection has expired: screened again, its old reason shown
+// fakeRH answers from the synthetic market (screentest): AAA–GGG, every underlying at $50.
 type fakeRH struct {
 	mu    sync.Mutex
 	now   time.Time
 	calls []string
 }
 
-var (
-	spot50  = decimal.NewFromInt(50)
-	names   = map[string]string{"AAA": "Synthetic Energy Fund", "BBB": "Synthetic Utilities Fund", "CCC": "Synthetic Corp", "DDD": "Synthetic Gold Trust", "EEE": "Synthetic Thin Fund", "FFF": "Synthetic Rejected Fund", "GGG": "Synthetic Returning Fund"}
-	expires = []string{"2026-12-31", "2027-01-08", "2027-01-15", "2027-02-19"}
-)
+var expires = screentest.Expirations
 
 func (f *fakeRH) Params(_ context.Context, tool string) ([]string, error) { return nil, nil }
 
@@ -68,117 +52,13 @@ func (f *fakeRH) Pages(ctx context.Context, tool string, args map[string]any) ([
 	return []*rhmcp.Response{r}, nil
 }
 
-func strs(v any) []string {
-	switch v := v.(type) {
-	case []string:
-		return v
-	case []any:
-		var out []string
-		for _, x := range v {
-			out = append(out, fmt.Sprint(x))
-		}
-		return out
-	}
-	return []string{fmt.Sprint(v)}
-}
-
-func instID(sym, right string, k int) string { return fmt.Sprintf("i-%s-%s-%d", sym, right, k) }
-
-func absDelta(right string, k int) decimal.Decimal {
-	d := decimal.NewFromInt(int64(k - 50)).Mul(decimal.RequireFromString("0.05"))
-	if right == "put" {
-		d = d.Neg()
-	}
-	return decimal.RequireFromString("0.50").Sub(d)
-}
-
 func (f *fakeRH) Call(_ context.Context, tool string, args map[string]any) (*rhmcp.Response, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, tool)
 	f.mu.Unlock()
-	var body string
-	switch tool {
-	case "preview_scan":
-		filters := args["filters"].([]any)
-		var rows []string
-		for _, s := range strs(filters[0].(map[string]any)["values"]) {
-			kind := "ETF"
-			if s == "CCC" {
-				kind = "STOCK"
-			}
-			rows = append(rows, fmt.Sprintf(`{"ticker":%q,"instrument_type":"EQUITY","columns":{"Asset type":%q,"Name":%q,"Last":"5.0e+01"}}`, s, kind, names[s]))
-		}
-		body = fmt.Sprintf(`{"data":{"result":{"total_items":%d,"results":[%s]}}}`, len(rows), strings.Join(rows, ","))
-	case "get_equity_quotes":
-		var rows []string
-		for _, s := range strs(args["symbols"]) {
-			rows = append(rows, fmt.Sprintf(`{"quote":{"symbol":%q,"last_trade_price":"50.000000","venue_last_trade_time":%q,"state":"active"}}`, s, f.now.Format(time.RFC3339)))
-		}
-		body = `{"data":{"results":[` + strings.Join(rows, ",") + `]}}`
-	case "get_equity_historicals":
-		var series []string
-		end, _ := time.Parse("2006-01-02T15:04:05Z", fmt.Sprint(args["end_time"]))
-		start, _ := time.Parse("2006-01-02T15:04:05Z", fmt.Sprint(args["start_time"]))
-		for _, s := range strs(args["symbols"]) {
-			var bars []string
-			i := 0
-			for d := start; d.Before(end); d = d.AddDate(0, 0, 1) {
-				if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
-					continue
-				}
-				i++
-				c := decimal.NewFromInt(int64(5000 + (i*int(s[0])*7)%173 - 86)).Shift(-2)
-				bars = append(bars, fmt.Sprintf(`{"begins_at":"%sT00:00:00Z","close_price":%q,"interpolated":false,"session":"reg"}`, d.Format("2006-01-02"), c.StringFixed(6)))
-			}
-			series = append(series, fmt.Sprintf(`{"symbol":%q,"interval":"day","bounds":"regular","bars":[%s]}`, s, strings.Join(bars, ",")))
-		}
-		body = `{"data":{"results":[` + strings.Join(series, ",") + `]}}`
-	case "get_accounts":
-		body = `{"data":{"accounts":[{"account_number":"SYN00001111","type":"cash"},{"account_number":"SYN00002222","type":"cash"}]}}`
-	case "get_portfolio":
-		bp := map[string]string{"SYN00001111": "2000", "SYN00002222": "20000"}[fmt.Sprint(args["account_number"])]
-		body = fmt.Sprintf(`{"data":{"buying_power":{"buying_power":%q},"cash":%q,"equity_value":"0","total_value":%q}}`, bp, bp, bp)
-	case "get_option_chains":
-		sym := fmt.Sprint(args["chain_symbol"])
-		e, _ := json.Marshal(expires)
-		body = fmt.Sprintf(`{"data":{"chains":[{"id":"c-%s","symbol":%q,"expiration_dates":%s}]}}`, sym, sym, e)
-	case "get_option_instruments":
-		sym, right := fmt.Sprint(args["chain_symbol"]), fmt.Sprint(args["type"])
-		var rows []string
-		for _, exp := range strs(args["expiration_dates"]) {
-			for k := 40; k <= 60; k++ {
-				rows = append(rows, fmt.Sprintf(`{"id":%q,"chain_symbol":%q,"expiration_date":%q,"strike_price":"%d.0000","type":%q,"state":"active","tradability":"tradable","trade_value_multiplier":"100.0000","min_ticks":{"above_tick":"0.05","below_tick":"0.01","cutoff_price":"3.00"}}`,
-					instID(sym, right, k), sym, exp, k, right))
-			}
-		}
-		body = `{"data":{"instruments":[` + strings.Join(rows, ",") + `]}}`
-	case "get_option_quotes":
-		var rows []string
-		for _, id := range strs(args["instrument_ids"]) {
-			var sym, right string
-			var k int
-			fmt.Sscanf(strings.ReplaceAll(id, "-", " "), "i %s %s %d", &sym, &right, &k)
-			d := absDelta(right, k)
-			delta := d
-			if right == "put" {
-				delta = d.Neg()
-			}
-			dist := k - 50
-			if dist < 0 {
-				dist = -dist
-			}
-			bid := decimal.Max(decimal.RequireFromString("2.00").Sub(decimal.NewFromInt(int64(dist)).Mul(decimal.RequireFromString("0.25"))), decimal.RequireFromString("0.05"))
-			ask := bid.Add(decimal.RequireFromString("0.10"))
-			oi := 1000
-			if (sym == "BBB" && right == "call" && k == 54) || sym == "EEE" {
-				oi = 40
-			}
-			rows = append(rows, fmt.Sprintf(`{"quote":{"instrument_id":%q,"bid_price":%q,"ask_price":%q,"mark_price":%q,"implied_volatility":"0.250000","delta":%q,"open_interest":%d,"volume":10,"updated_at":%q}}`,
-				id, bid.StringFixed(6), ask.StringFixed(6), bid.Add(ask).Div(decimal.NewFromInt(2)).StringFixed(6), delta.StringFixed(6), oi, f.now.Format(time.RFC3339)))
-		}
-		body = `{"data":{"results":[` + strings.Join(rows, ",") + `]}}`
-	default:
-		return nil, fmt.Errorf("the fake has no %s", tool)
+	body, err := screentest.Answer(f.now, tool, args)
+	if err != nil {
+		return nil, err
 	}
 	return &rhmcp.Response{Tool: tool, Args: args, Body: []byte(body), FetchedAt: f.now}, nil
 }

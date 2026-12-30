@@ -46,26 +46,18 @@ func (f *Fetcher) logf(format string, a ...any) {
 	}
 }
 
-// Universe is the screen's candidate symbols, sorted, from its sources (which read no inputs in step 2).
+// Universe is the run's candidate symbols, sorted: the request's, or the screen's sources' (which read
+// no inputs in step 2).
 func Universe(s *screen.Screen, env screen.Env) ([]string, bool, error) {
 	empty, _ := screen.NewInputs()
-	seen := map[string]bool{}
-	var out []string
-	cut := false
-	for _, src := range s.Sources {
-		u, err := src.Plugin.Candidates(env, empty)
-		if err != nil {
-			return nil, false, fmt.Errorf("universe source %s: %w", src.Name, err)
-		}
-		cut = cut || u.Truncated
-		for _, x := range u.Symbols {
-			if !seen[x] {
-				seen[x] = true
-				out = append(out, x)
-			}
-		}
+	cands, cut, err := s.Universe(env, empty)
+	if err != nil {
+		return nil, false, err
 	}
-	sort.Strings(out)
+	out := make([]string, 0, len(cands))
+	for _, c := range cands {
+		out = append(out, c.Symbol)
+	}
 	return out, cut, nil
 }
 
@@ -183,7 +175,14 @@ func (f *Fetcher) Fetch(ctx context.Context, s *screen.Screen, env screen.Env) (
 	}
 
 	// 4. Each account's buying power, now (decided 2026-12-23).
-	if len(f.Accounts) > 0 {
+	// An account whose cash the request gives is not read.
+	var pull []config.Account
+	for _, a := range f.Accounts {
+		if _, given := env.Request.CashFor(a.Name); !given {
+			pull = append(pull, a)
+		}
+	}
+	if len(pull) > 0 {
 		r, err := f.C.Call(ctx, "get_accounts", map[string]any{})
 		if err != nil {
 			return nil, fmt.Errorf("get_accounts: %w", err)
@@ -192,11 +191,11 @@ func (f *Fetcher) Fetch(ctx context.Context, s *screen.Screen, env screen.Env) (
 		if err != nil {
 			return nil, err
 		}
-		numbers, err := rhfetch.AccountNumbers(acc.Body, f.Accounts)
+		numbers, err := rhfetch.AccountNumbers(acc.Body, pull)
 		if err != nil {
 			return nil, err
 		}
-		for _, a := range f.Accounts {
+		for _, a := range pull {
 			r, err := f.C.Call(ctx, "get_portfolio", map[string]any{"account_number": numbers[a.Name]})
 			if err != nil {
 				return nil, fmt.Errorf("get_portfolio for %s: %w", a.Name, err)

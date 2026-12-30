@@ -35,6 +35,10 @@ func Record(ctx context.Context, db store.DB, s *Screen, env Env, meta Meta, in 
 		BookSHA: meta.BookSHA, AccountsSHA: meta.AccountsSHA, Commit: meta.Commit, SnapshotID: meta.SnapshotID,
 		AsOf: stamp(env.Now), StartedAt: stamp(meta.StartedAt), FinishedAt: stamp(meta.FinishedAt),
 		Truncated: res.Truncated, Diff: meta.Diff}
+	var err error
+	if r.Request, err = env.Request.Encode(); err != nil {
+		return "", err
+	}
 	for _, n := range in.Names() {
 		i, _ := in.Get(n)
 		r.Inputs = append(r.Inputs, store.ScreenInput{Name: n, SHA256: i.SHA256(), FetchedAt: stamp(i.FetchedAt)})
@@ -63,6 +67,9 @@ func Replay(ctx context.Context, db store.DB, id string, s *Screen, env Env) (*R
 		return nil, fmt.Errorf("run %s used screen.json %s; this one is %s", id, run.ConfigSHA, s.SHA256)
 	}
 	if env.Now, err = time.Parse(time.RFC3339, run.AsOf); err != nil {
+		return nil, err
+	}
+	if env.Request, err = ParseRequest(run.Request); err != nil {
 		return nil, err
 	}
 	var ins []Input

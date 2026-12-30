@@ -1,7 +1,7 @@
 package obmcp
 
-// The server's configuration (config/accounts.json and every book's book.json
-// and rules.json) is read when it starts. reload_config re-reads it without a
+// The server's configuration (config/accounts.json, every book's book.json and
+// rules.json, and every screen's screen.json) is read when it starts. reload_config re-reads it without a
 // deploy: the new files are read and parsed in full first, and only a complete,
 // valid set replaces the one in force. A reload that cannot read or parse
 // anything changes nothing, so a bad edit cannot take the server down or leave
@@ -21,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/branonm/options-book/internal/config"
+	"github.com/branonm/options-book/internal/screen"
 )
 
 // Config is the configuration in force: every book, the default book, and
@@ -30,6 +31,9 @@ type Config struct {
 	DefaultBook string
 	Accounts    *config.Accounts
 	AccountsSHA string
+	// Screens are the underlying screener's screens (screens/<name>/screen.json) by name, each
+	// carrying its file's sha256. None is valid: the screen tool then has nothing to run.
+	Screens map[string]*screen.Screen
 	// Origin says where it was read from, with the generation of every object
 	// when it came from a bucket. It is logged and shown by reload_config.
 	Origin string
@@ -47,7 +51,7 @@ func (d *Deps) config() Config {
 	if d.cfg != nil {
 		return *d.cfg
 	}
-	return Config{Books: d.Books, DefaultBook: d.DefaultBook, Accounts: d.Accounts, AccountsSHA: d.AccountsSHA, Origin: d.ConfigOrigin}
+	return Config{Books: d.Books, DefaultBook: d.DefaultBook, Accounts: d.Accounts, AccountsSHA: d.AccountsSHA, Screens: d.Screens, Origin: d.ConfigOrigin}
 }
 
 func (d *Deps) setConfig(c Config) {
@@ -62,7 +66,7 @@ type ReloadConfigIn struct{}
 func registerReconfig(server *mcp.Server, s *tools) {
 	mcp.AddTool(server, &mcp.Tool{Name: "reload_config",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolp(false), IdempotentHint: true, OpenWorldHint: boolp(true)},
-		Description: "Re-read the server's configuration (accounts.json and every book's book.json and rules.json) from its config bucket and start using it, without a deploy. The new files are read and parsed in full first; if anything is unreadable or invalid nothing changes and the configuration in force stays. Reports what changed. Affects only the server instance that handles the call. Places no order."},
+		Description: "Re-read the server's configuration (accounts.json, every book's book.json and rules.json, and every screens/<name>/screen.json) from its config bucket and start using it, without a deploy. The new files are read and parsed in full first; if anything is unreadable or invalid nothing changes and the configuration in force stays. Reports what changed. Affects only the server instance that handles the call. Places no order."},
 		expose(s.reloadConfig))
 }
 
@@ -132,6 +136,29 @@ func configChanges(old, next Config) []string {
 			if o.RulesSHA != nw.RulesSHA {
 				out = append(out, fmt.Sprintf("book %s: rules.json changed (%s -> %s)", n, short(o.RulesSHA), short(nw.RulesSHA)))
 			}
+		}
+	}
+	screens := map[string]bool{}
+	for n := range old.Screens {
+		screens[n] = true
+	}
+	for n := range next.Screens {
+		screens[n] = true
+	}
+	sorted = sorted[:0]
+	for n := range screens {
+		sorted = append(sorted, n)
+	}
+	sort.Strings(sorted)
+	for _, n := range sorted {
+		o, nw := old.Screens[n], next.Screens[n]
+		switch {
+		case o == nil:
+			out = append(out, fmt.Sprintf("screen %s: added", n))
+		case nw == nil:
+			out = append(out, fmt.Sprintf("screen %s: removed", n))
+		case o.SHA256 != nw.SHA256:
+			out = append(out, fmt.Sprintf("screen %s: screen.json changed (%s -> %s)", n, short(o.SHA256), short(nw.SHA256)))
 		}
 	}
 	return out

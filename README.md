@@ -114,14 +114,22 @@ place `old` occurs. A write is refused if the note has moved since, and nothing 
 every earlier generation can be read back. The tools exist only when the server has a notes bucket;
 `infra/gcp/notes_bucket.tf` creates one.
 
-The real **configuration** (`accounts.json`, and each book's `book.json` and `rules.json`) is read from
-the config bucket (`CONFIG_BUCKET`) when the server starts. `reload_config` re-reads it without a
+The real **configuration** (`accounts.json`, each book's `book.json` and `rules.json`, and each
+screen's `screens/<name>/screen.json`, which may be absent) is read from the config bucket (`CONFIG_BUCKET`) when the server starts. `reload_config` re-reads it without a
 deploy: the new files are read and parsed in full first, and only a complete, valid set replaces the
 one in force. If anything is unreadable or invalid, nothing changes and the tool says why, so a bad
 edit cannot take the server down. The result lists which files changed, by hash. It reloads only the
 instance that handled the call; another running instance keeps its configuration until it restarts or
 is reloaded, and every run records the hashes of the files it used, so a mismatch would show. The tool
 exists only when the server has a config bucket.
+
+The **underlying screener** (item 8) is read through two tools. `screen` runs a screen now on up to
+five named symbols, which replace its universe for that run: it pulls from Robinhood read-only (the
+allowlist and the scanner's `preview_scan`), stores every response and the run permanently as a manual
+run, and prints the report. Optional `cash` per account replaces the buying power read from Robinhood,
+and `include_single_asset` shows single-asset funds; both are stored with the run, so it replays exactly.
+`screen_results` prints a stored run, the latest of a screen or one by id, and `ob screen show` prints
+the same bytes from the store. Full runs belong to `cmd/ob-screen` (and the schedule, step 4).
 
 The **eval harness** (`ob eval`, `internal/eval`) measures whether a model quotes the book's figures faithfully.
 A case is a sealed snapshot and a task; its ground truth is what the tools return for that snapshot, so a

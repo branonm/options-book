@@ -54,6 +54,8 @@ import (
 	"github.com/branonm/options-book/internal/obmcp"
 	"github.com/branonm/options-book/internal/rag"
 	"github.com/branonm/options-book/internal/rules"
+	"github.com/branonm/options-book/internal/screen"
+	_ "github.com/branonm/options-book/internal/screen/plugins" // registers the screener plug-ins screen.json names
 	"github.com/branonm/options-book/internal/store"
 )
 
@@ -164,7 +166,7 @@ func newDepsConfig(sc storeConfig, ttl time.Duration) (*obmcp.Deps, error) {
 		return nil, err
 	}
 	return &obmcp.Deps{
-		Books: cfg.Books, DefaultBook: cfg.DefaultBook, Accounts: cfg.Accounts, AccountsSHA: cfg.AccountsSHA,
+		Books: cfg.Books, DefaultBook: cfg.DefaultBook, Accounts: cfg.Accounts, AccountsSHA: cfg.AccountsSHA, Screens: cfg.Screens,
 		ConfigOrigin: cfg.Origin, Reload: reload,
 		Commit: buildCommit(), CacheTTL: ttl,
 	}, nil
@@ -217,8 +219,12 @@ func buildConfig(cs *configSet) (obmcp.Config, error) {
 	if bks[layout.DefaultBook] == nil {
 		return obmcp.Config{}, fmt.Errorf("the default book %q is not in the configuration (%s)", layout.DefaultBook, cs.Origin)
 	}
+	scs, err := parseScreens(cs.Screens, " ("+cs.Origin+")")
+	if err != nil {
+		return obmcp.Config{}, err
+	}
 	return obmcp.Config{
-		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accounts, AccountsSHA: store.SHA256(cs.Accounts), Origin: cs.Origin,
+		Books: bks, DefaultBook: layout.DefaultBook, Accounts: accounts, AccountsSHA: store.SHA256(cs.Accounts), Screens: scs, Origin: cs.Origin,
 	}, nil
 }
 
@@ -330,4 +336,22 @@ func trimSlash(s string) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// parseScreens parses every screen.json, each naming itself as its directory does. One that doesn't
+// parse stops startup (and refuses a reload), as a book's files do.
+func parseScreens(files map[string][]byte, origin string) (map[string]*screen.Screen, error) {
+	out := map[string]*screen.Screen{}
+	for name, b := range files {
+		p := layout.ScreenConfig(name) + origin
+		s, err := screen.Parse(p, b)
+		if err != nil {
+			return nil, err
+		}
+		if s.Name != name {
+			return nil, fmt.Errorf("%s names itself %q", p, s.Name)
+		}
+		out[name] = s
+	}
+	return out, nil
 }

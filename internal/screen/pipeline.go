@@ -3,7 +3,6 @@ package screen
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 )
 
 // GateResult is one gate's verdict on a subject.
@@ -60,35 +59,14 @@ type Result struct {
 // error, never a pass.
 func Run(s *Screen, env Env, in *Inputs) (*Result, error) {
 	res := &Result{Screen: s.Name}
-	cands := map[string]*Candidate{}
-	for _, src := range s.Sources {
-		u, err := src.Plugin.Candidates(env, in)
-		if err != nil {
-			return nil, fmt.Errorf("universe source %s: %w", src.Name, err)
-		}
-		res.Truncated = res.Truncated || u.Truncated
-		for _, sym := range u.Symbols {
-			if sym == "" {
-				return nil, fmt.Errorf("universe source %s named an empty symbol", src.Name)
-			}
-			c := cands[sym]
-			if c == nil {
-				c = &Candidate{Symbol: sym}
-				cands[sym] = c
-			}
-			if n := len(c.Sources); n == 0 || c.Sources[n-1] != src.Name {
-				c.Sources = append(c.Sources, src.Name)
-			}
-			c.Held = c.Held || u.Held
-		}
+	cands, cut, err := s.Universe(env, in)
+	if err != nil {
+		return nil, err
 	}
-	syms := make([]string, 0, len(cands))
-	for sym := range cands {
-		syms = append(syms, sym)
-	}
-	sort.Strings(syms)
-	for _, sym := range syms {
-		cr := CandidateResult{Candidate: *cands[sym]}
+	res.Truncated = cut
+	for _, c := range cands {
+		sym := c.Symbol
+		cr := CandidateResult{Candidate: c}
 		for _, m := range s.Modes {
 			mr, err := judge(s, m, cr.Candidate, env, in)
 			if err != nil {

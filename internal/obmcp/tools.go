@@ -31,6 +31,7 @@ import (
 	"github.com/branonm/options-book/internal/notes"
 	"github.com/branonm/options-book/internal/report"
 	"github.com/branonm/options-book/internal/rules"
+	"github.com/branonm/options-book/internal/screen"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store"
 	"github.com/branonm/options-book/internal/strategy/api"
@@ -66,6 +67,8 @@ type Deps struct {
 	// may be given whichever book covers them; AccountsSHA is that file's sha256.
 	Accounts    *config.Accounts
 	AccountsSHA string
+	// Screens are the screener's screens by name (Config.Screens); nil for none.
+	Screens map[string]*screen.Screen
 	// ConfigOrigin says where Books and Accounts were read from (logged, and shown by
 	// reload_config). Reload, when set, re-reads them from that source; with it nil
 	// (the configuration is compiled in) reload_config is not offered. After a
@@ -134,7 +137,8 @@ const Instructions = `options-book: the owner's options wheel book, computed by 
 	`(say verbatim=false with a note if you retyped one); history_add per account; seal_snapshot; then checkin, diff, book. ` +
 	`Everything stored is permanent: nothing can be changed or removed, and a sealed snapshot takes no new inputs. ` +
 	`The owner's working notes (PLAN.md, BUGS.md, design docs) are read with notes_read and changed with notes_write against the generation just read; earlier generations are kept and nothing is deleted. ` +
-	`search finds passages in the owner's rulebook, worked examples, decision and bug logs, notes and check-in reports; it returns the stored text with its source and generation, never a summary, so cite what it returns and say nothing it does not.`
+	`search finds passages in the owner's rulebook, worked examples, decision and bug logs, notes and check-in reports; it returns the stored text with its source and generation, never a summary, so cite what it returns and say nothing it does not.` +
+	` screen runs the underlying screener now on a few named symbols and stores the run; screen_results prints a stored run (the latest, or one by id). Neither places an order.`
 
 // Register adds every read tool to server.
 func Register(server *mcp.Server, d *Deps) {
@@ -174,6 +178,7 @@ func Register(server *mcp.Server, d *Deps) {
 	mcp.AddTool(server, &mcp.Tool{Name: "verify", Annotations: ro,
 		Description: "Re-check the whole store: every body's sha256, both order-log hash chains, every position and seal, and that export → import → export is byte-identical. Same output as `ob db verify`."},
 		expose(s.verify))
+	registerScreenResults(server, s)
 	registerWrites(server, s)
 	registerCorrections(server, s)
 	if d.Replay != nil && d.Vault != nil {
@@ -232,11 +237,12 @@ func (s *tools) at(src *store.Source, id string) (snapshot.At, error) {
 // content (B7), so Output is the text content verbatim, and a refusal's
 // reason is in Error (exit_code 2, as the CLI uses for errors).
 type Result struct {
-	ExitCode int    `json:"exit_code"`
-	RunID    string `json:"run_id,omitempty"`
-	SHA256   string `json:"sha256,omitempty"` // a stored Robinhood response (rh_read)
-	Output   string `json:"output"`
-	Error    string `json:"error,omitempty"`
+	ExitCode  int    `json:"exit_code"`
+	RunID     string `json:"run_id,omitempty"`
+	ScreenRun string `json:"screen_run,omitempty"` // a stored screener run (screen)
+	SHA256    string `json:"sha256,omitempty"`     // a stored Robinhood response (rh_read)
+	Output    string `json:"output"`
+	Error     string `json:"error,omitempty"`
 	// Generation is a note's generation number (notes_read, notes_write), as a string.
 	Generation string `json:"generation,omitempty"`
 }
