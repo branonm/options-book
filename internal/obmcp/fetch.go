@@ -24,6 +24,7 @@ import (
 	"github.com/branonm/options-book/internal/cred"
 	"github.com/branonm/options-book/internal/history"
 	"github.com/branonm/options-book/internal/report"
+	"github.com/branonm/options-book/internal/rhfetch"
 	"github.com/branonm/options-book/internal/rhmcp"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store"
@@ -227,40 +228,13 @@ func (f *fetcher) accounts(ctx context.Context) ([]account, error) {
 		return nil, err
 	}
 	f.acctResp = r
-	var v any
-	if err := json.Unmarshal(r.Body, &v); err != nil {
-		return nil, fmt.Errorf("get_accounts: %w", err)
+	numbers, err := rhfetch.AccountNumbers(r.Body, f.bc.Cfg.Accounts)
+	if err != nil {
+		return nil, err
 	}
-	var numbers []string
-	var walk func(any)
-	walk = func(x any) {
-		switch x := x.(type) {
-		case map[string]any:
-			for k, val := range x {
-				if s, ok := val.(string); ok && k == "account_number" {
-					numbers = append(numbers, s)
-				}
-				walk(val)
-			}
-		case []any:
-			for _, val := range x {
-				walk(val)
-			}
-		}
-	}
-	walk(v)
 	var out []account
 	for _, a := range f.bc.Cfg.Accounts {
-		var hits []string
-		for _, n := range numbers {
-			if strings.HasSuffix(n, a.Last4) {
-				hits = append(hits, n)
-			}
-		}
-		if len(uniq(hits)) != 1 {
-			return nil, fmt.Errorf("get_accounts: %d accounts end in %s (%s); want exactly one", len(uniq(hits)), a.Last4, a.Name)
-		}
-		out = append(out, account{name: a.Name, number: hits[0]})
+		out = append(out, account{name: a.Name, number: numbers[a.Name]})
 	}
 	fmt.Fprintf(f.log, "Accounts: %s.\n", strings.Join(func() []string {
 		var s []string

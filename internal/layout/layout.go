@@ -87,6 +87,15 @@ func BookFile(book string) string { return path.Join(BooksDir, book, BookFileNam
 // RulesFile is a book's rules: books/<book>/rules.json.
 func RulesFile(book string) string { return path.Join(BooksDir, book, RulesFileName) }
 
+// The underlying screener's configs (item 8), beside books/ in the config bucket.
+const (
+	ScreensDir     = "screens"
+	ScreenFileName = "screen.json"
+)
+
+// ScreenConfig is a screen's config: screens/<name>/screen.json.
+func ScreenConfig(name string) string { return path.Join(ScreensDir, name, ScreenFileName) }
+
 // Snapshot is a snapshot's folder: snapshots/<id>.
 func Snapshot(id string) string { return path.Join(SnapshotsDir, id) }
 

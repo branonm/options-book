@@ -9,7 +9,6 @@ package obmcp
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -17,8 +16,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shopspring/decimal"
 
-	"github.com/branonm/options-book/internal/broker/robinhood"
 	"github.com/branonm/options-book/internal/report"
+	"github.com/branonm/options-book/internal/rhfetch"
 	"github.com/branonm/options-book/internal/rhmcp"
 	"github.com/branonm/options-book/internal/snapshot"
 	"github.com/branonm/options-book/internal/store"
@@ -31,7 +30,7 @@ const (
 	recMinDTE       = 14
 	recMaxDTE       = 240
 	recStrikeSpan   = "1.30" // strikes from spot up to spot × this
-	recQuoteBatch   = 20     // get_option_quotes omits closes above 20 ids
+	recQuoteBatch   = rhfetch.QuoteBatch
 	recMaxContracts = 400
 )
 
@@ -211,179 +210,6 @@ func strikeWindow(bk *wheel.Book, sym, account string) (lo, hi decimal.Decimal, 
 	return lo, hi, nil
 }
 
-type chainsBody struct {
-	Data struct {
-		Chains []struct {
-			Symbol          string   `json:"symbol"`
-			ExpirationDates []string `json:"expiration_dates"`
-		} `json:"chains"`
-	} `json:"data"`
-}
-
-// fetchCalls pulls the chain, the call instruments at expirations in the DTE
-// window, and their quotes, storing each response and decoding what was stored.
-func (s *tools) fetchCalls(ctx context.Context, rc *rhmcp.Client, sym string, now time.Time, minD, maxD int, lo, hi decimal.Decimal) ([]*snapshot.Option, []fetched, error) {
-	var got []fetched
-
-	// 1. The chain's expirations.
-	var chainArgs map[string]any
-	for _, name := range []string{"chain_symbol", "symbol", "symbols", "equity_symbol", "underlying_symbol"} {
-		v, ok, err := arg(ctx, rc, "get_option_chains", name, sym)
-		if err != nil {
-			return nil, nil, err
-		}
-		if ok {
-			chainArgs = map[string]any{name: v}
-			break
-		}
-	}
-	if chainArgs == nil {
-		params, _ := rc.Params(ctx, "get_option_chains")
-		return nil, nil, fmt.Errorf("get_option_chains takes none of the symbol inputs this server knows (it takes %v)", params)
-	}
-	r, err := rc.Call(ctx, "get_option_chains", chainArgs)
-	if err != nil {
-		return nil, nil, err
-	}
-	f, body, err := s.storeRaw(ctx, r)
-	if err != nil {
-		return nil, nil, err
-	}
-	got = append(got, f)
-	var cb chainsBody
-	if err := json.Unmarshal(body, &cb); err != nil {
-		return nil, nil, fmt.Errorf("get_option_chains: %w", err)
-	}
-	exps := expirationsInWindow(cb, sym, now, minD, maxD)
-	seen := map[string]bool{}
-	for _, e := range exps {
-		seen[e] = true
-	}
-	if len(exps) == 0 {
-		return nil, nil, fmt.Errorf("%s has no expirations %d–%d days out", sym, minD, maxD)
-	}
-
-	// 2. The call instruments at those expirations, every page.
-	instArgs := map[string]any{}
-	if v, ok, err := arg(ctx, rc, "get_option_instruments", "chain_symbol", sym); err != nil {
-		return nil, nil, err
-	} else if ok {
-		instArgs["chain_symbol"] = v
-	} else {
-		params, _ := rc.Params(ctx, "get_option_instruments")
-		return nil, nil, fmt.Errorf("get_option_instruments doesn't take chain_symbol (it takes %v)", params)
-	}
-	if p, ok, err := rc.Property(ctx, "get_option_instruments", "expiration_dates"); err != nil {
-		return nil, nil, err
-	} else if ok {
-		if p["type"] == "array" {
-			instArgs["expiration_dates"] = exps
-		} else {
-			instArgs["expiration_dates"] = strings.Join(exps, ",")
-		}
-	}
-	if v, ok, err := arg(ctx, rc, "get_option_instruments", "type", "call"); err != nil {
-		return nil, nil, err
-	} else if ok {
-		instArgs["type"] = v
-	}
-	pages, err := rc.Pages(ctx, "get_option_instruments", instArgs)
-	if err != nil {
-		return nil, nil, err
-	}
-	insts := map[string]*snapshot.Option{}
-	var ids []string
-	for _, p := range pages {
-		f, body, err := s.storeRaw(ctx, p)
-		if err != nil {
-			return nil, nil, err
-		}
-		got = append(got, f)
-		page, err := robinhood.InstrumentsPage("get_option_instruments", body)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, in := range page {
-			strike, err := decimal.NewFromString(in.Strike.Text)
-			if err != nil || in.Symbol != sym || in.Right != "call" || !seen[in.Expiry] || strike.LessThan(lo) || strike.GreaterThan(hi) {
-				continue
-			}
-			if _, dup := insts[in.ID]; !dup {
-				insts[in.ID] = &snapshot.Option{Instrument: in}
-				ids = append(ids, in.ID)
-			}
-		}
-	}
-	if len(ids) == 0 {
-		return nil, nil, fmt.Errorf("%s: no calls between $%s and $%s at %s", sym, lo, hi, strings.Join(exps, ", "))
-	}
-	if len(ids) > recMaxContracts {
-		return nil, nil, fmt.Errorf("%s: %d contracts in the window, over %d; narrow min_dte/max_dte", sym, len(ids), recMaxContracts)
-	}
-
-	// 3. Their quotes, in batches.
-	dec, err := snapshot.Decoder()
-	if err != nil {
-		return nil, nil, err
-	}
-	for i := 0; i < len(ids); i += recQuoteBatch {
-		batch := ids[i:min(i+recQuoteBatch, len(ids))]
-		r, err := rc.Call(ctx, "get_option_quotes", map[string]any{"instrument_ids": batch})
-		if err != nil {
-			return nil, nil, err
-		}
-		f, body, err := s.storeRaw(ctx, r)
-		if err != nil {
-			return nil, nil, err
-		}
-		got = append(got, f)
-		qs, err := dec.OptionQuotes("get_option_quotes", body)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, q := range qs {
-			if o, ok := insts[q.InstrumentID]; ok {
-				o.Quote = q
-			}
-		}
-	}
-	var out []*snapshot.Option
-	for _, id := range ids {
-		if o := insts[id]; o.Quote.InstrumentID != "" {
-			out = append(out, o)
-		}
-	}
-	if len(out) == 0 {
-		return nil, nil, fmt.Errorf("%s: get_option_quotes returned no quotes", sym)
-	}
-	return out, got, nil
-}
-
-// expirationsInWindow lists the chain's expirations for sym that are minD..maxD
-// calendar days out, counting from now'"'"'s date in now'"'"'s own zone (the market's,
-// not UTC's, so an evening quote doesn'"'"'t shift the window a day).
-func expirationsInWindow(cb chainsBody, sym string, now time.Time, minD, maxD int) []string {
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	seen := map[string]bool{}
-	var exps []string
-	for _, c := range cb.Data.Chains {
-		if c.Symbol != sym {
-			continue
-		}
-		for _, e := range c.ExpirationDates {
-			d, err := time.Parse("2006-01-02", e)
-			if err != nil || seen[e] {
-				continue
-			}
-			if dte := int(d.Sub(today).Hours() / 24); dte >= minD && dte <= maxD {
-				seen[e] = true
-				exps = append(exps, e)
-			}
-		}
-	}
-	return exps
-}
-
 // windowOf bounds the strikes from the prices given (spot and breakevens): from
 // the lowest up to the highest × recStrikeSpan, whole dollars outward.
 func windowOf(points []decimal.Decimal) (lo, hi decimal.Decimal, ok bool) {
@@ -401,4 +227,89 @@ func windowOf(points []decimal.Decimal) (lo, hi decimal.Decimal, ok bool) {
 		ok = true
 	}
 	return lo.Floor(), hi.Ceil(), ok
+}
+
+// The shared Robinhood pulls (internal/rhfetch), under the names this package has always used.
+type chainsBody = rhfetch.Chains
+
+var (
+	expirationsInWindow = rhfetch.ExpirationsInWindow
+	monthlies           = rhfetch.Monthlies
+)
+
+// rhStore is storeRaw as the shared pulls take it.
+func (s *tools) rhStore() rhfetch.Store {
+	return func(ctx context.Context, r *rhmcp.Response) (rhfetch.Fetched, []byte, error) {
+		f, body, err := s.storeRaw(ctx, r)
+		return rhfetch.Fetched{Tool: f.tool, SHA: f.sha, At: f.at}, body, err
+	}
+}
+
+func fromRH(fs []rhfetch.Fetched) []fetched {
+	out := make([]fetched, len(fs))
+	for i, f := range fs {
+		out[i] = fetched{tool: f.Tool, sha: f.SHA, at: f.At}
+	}
+	return out
+}
+
+// fetchCalls pulls the chain, the call instruments at expirations in the DTE
+// window, and their quotes, storing each response and decoding what was stored.
+func (s *tools) fetchCalls(ctx context.Context, rc *rhmcp.Client, sym string, now time.Time, minD, maxD int, lo, hi decimal.Decimal) ([]*snapshot.Option, []fetched, error) {
+	st := s.rhStore()
+
+	// 1. The chain's expirations.
+	cb, f, err := rhfetch.Chain(ctx, rc, st, sym)
+	if err != nil {
+		return nil, nil, err
+	}
+	got := fromRH([]rhfetch.Fetched{f})
+	exps := expirationsInWindow(cb, sym, now, minD, maxD)
+	if len(exps) == 0 {
+		return nil, nil, fmt.Errorf("%s has no expirations %d–%d days out", sym, minD, maxD)
+	}
+
+	// 2. The call instruments at those expirations, every page, kept to the strike window.
+	all, fs, err := rhfetch.Instruments(ctx, rc, st, sym, "call", exps)
+	if err != nil {
+		return nil, nil, err
+	}
+	got = append(got, fromRH(fs)...)
+	insts := map[string]*snapshot.Option{}
+	var ids []string
+	for _, o := range all {
+		strike, err := decimal.NewFromString(o.Instrument.Strike.Text)
+		if err != nil || strike.LessThan(lo) || strike.GreaterThan(hi) {
+			continue
+		}
+		insts[o.Instrument.ID] = o
+		ids = append(ids, o.Instrument.ID)
+	}
+	if len(ids) == 0 {
+		return nil, nil, fmt.Errorf("%s: no calls between $%s and $%s at %s", sym, lo, hi, strings.Join(exps, ", "))
+	}
+	if len(ids) > recMaxContracts {
+		return nil, nil, fmt.Errorf("%s: %d contracts in the window, over %d; narrow min_dte/max_dte", sym, len(ids), recMaxContracts)
+	}
+
+	// 3. Their quotes, in batches.
+	dec, err := snapshot.Decoder()
+	if err != nil {
+		return nil, nil, err
+	}
+	fs, err = rhfetch.Quotes(ctx, rc, st, dec, ids, insts)
+	if err != nil {
+		return nil, nil, err
+	}
+	got = append(got, fromRH(fs)...)
+	var out []*snapshot.Option
+	for _, id := range ids {
+		if o := insts[id]; o.Quote.InstrumentID != "" {
+			out = append(out, o)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil, fmt.Errorf("%s: get_option_quotes returned no quotes", sym)
+	}
+	return out, got, nil
 }

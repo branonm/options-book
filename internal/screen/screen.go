@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -66,6 +67,8 @@ type Env struct {
 	Now time.Time
 	// Rules is the book's rules.json.
 	Rules *rules.Rules
+	// Held are the symbols the book holds in the run's snapshot, sorted: the book source names them.
+	Held []string
 }
 
 // Input is one stored response a run reads.
@@ -148,7 +151,9 @@ type Target struct {
 	Bid          decimal.Decimal `json:"bid"`
 	Ask          decimal.Decimal `json:"ask"`
 	Mark         decimal.Decimal `json:"mark"`
+	IV           decimal.Decimal `json:"implied_volatility"`
 	OpenInterest int64           `json:"open_interest"`
+	DTE          int             `json:"dte"`
 	QuoteTime    string          `json:"quote_time"`
 	Inputs       []string        `json:"inputs"`
 	// Skipped lists the in-band strikes passed over before this one, each with why.
@@ -169,6 +174,8 @@ type Metric struct {
 	Value  *decimal.Decimal `json:"value,omitempty"`
 	Inputs []string         `json:"inputs,omitempty"`
 	Note   string           `json:"note,omitempty"`
+	// Parts are a metric with more than one figure (a correlation per name, a cash figure per account).
+	Parts []Part `json:"parts,omitempty"`
 }
 
 // Source names candidates (universe stage).
@@ -190,4 +197,55 @@ type Scorer interface {
 // means there is no usable target; the reason says why.
 type Mode interface {
 	Target(c Candidate, env Env, in *Inputs) (*Target, Verdict)
+}
+
+// Part is one named figure of a metric.
+type Part struct {
+	Name  string           `json:"name"`
+	Value *decimal.Decimal `json:"value,omitempty"`
+	Note  string           `json:"note,omitempty"`
+}
+
+// WithPrefix lists the inputs whose names start with prefix, by name.
+func (s *Inputs) WithPrefix(prefix string) []Input {
+	var out []Input
+	for _, n := range s.Names() {
+		if strings.HasPrefix(n, prefix) {
+			out = append(out, s.m[n])
+		}
+	}
+	return out
+}
+
+// Input names: the fetcher stores a run's responses under these, and the plug-ins read them by the
+// same names.
+const (
+	InScan         = "scan"          // preview_scan for the universe: asset type and name
+	InEquityQuotes = "equity_quotes" // get_equity_quotes for the universe
+)
+
+func InChain(sym string) string { return "chain/" + sym }
+func InInstruments(sym, right string, page int) string {
+	return fmt.Sprintf("instruments/%s/%s/%03d", sym, right, page)
+}
+func InQuotes(sym, right string, batch int) string {
+	return fmt.Sprintf("quotes/%s/%s/%03d", sym, right, batch)
+}
+func InBars(batch int) string           { return fmt.Sprintf("bars/%03d", batch) }
+func InPortfolio(account string) string { return "portfolio/" + account }
+
+// Plan is what a mode needs fetched for each candidate: one right, the nearest monthly expiration at
+// least MinDTE days out, and the strikes in Scan's band around spot (above spot only, for calls)
+// until Band is bracketed.
+type Plan struct {
+	Right  string // "call" or "put"
+	MinDTE int
+	Band   rules.Band
+	Scan   rules.PutScan
+	Above  bool // quote strikes from spot upward only
+}
+
+// Planner is a mode that says what it needs fetched. Every mode the fetcher serves implements it.
+type Planner interface {
+	Plan(env Env) (Plan, error)
 }
