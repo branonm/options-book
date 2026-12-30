@@ -6,6 +6,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY config ./config
 COPY books ./books
+COPY screens ./screens
 COPY internal ./internal
 COPY cmd/ob-mcp ./cmd/ob-mcp
 COPY cmd/ob ./cmd/ob

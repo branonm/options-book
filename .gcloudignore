@@ -6,6 +6,7 @@
 !/go.sum
 !/config/
 !/books/
+!/screens/
 !/internal/
 !/cmd/
 !/spike/
