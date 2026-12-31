@@ -133,7 +133,9 @@ const Instructions = `options-book: the owner's options wheel book, computed by 
 	`Snapshots are named by id, e.g. 2026-11-16 or 2026-11-13T1151; list_snapshots lists them. ` +
 	`Before any credit spread is opened, in any mode (agentic, browser or manual), run ticket with kind credit_spread FIRST and place the order only after it is recorded: ` +
 	`the check-in counts a ticket only if it was recorded before the opening order, so a spread opened without one carries a trigger_missing defect until it closes, and a later ticket does not clear it. ` +
-	`A check-in through the server: history_plan per account; open_snapshot; ingest every Robinhood response unedited ` +
+	`A check-in through the server: history_plan per account; fetch_snapshot once (it opens the snapshot, pulls and stores every Robinhood response verbatim, ` +
+	`runs history_add per account and seals); then checkin, diff, book. Only when a response must be ingested by hand: ` +
+	`history_plan per account; open_snapshot; ingest every Robinhood response unedited ` +
 	`(say verbatim=false with a note if you retyped one); history_add per account; seal_snapshot; then checkin, diff, book. ` +
 	`Everything stored is permanent: nothing can be changed or removed, and a sealed snapshot takes no new inputs. ` +
 	`The owner's working notes (PLAN.md, BUGS.md, design docs) are read with notes_read and changed with notes_write against the generation just read; earlier generations are kept and nothing is deleted. ` +
