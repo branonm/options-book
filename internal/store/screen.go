@@ -61,11 +61,15 @@ type ScreenRun struct {
 	FinishedAt  string // RFC 3339 UTC
 	Truncated   bool   // a universe source returned less than matched
 	Inputs      []ScreenInput
-	Diff        string // the new-candidate diff as JSON text; "" until step 4 computes one
+	Diff        string // a scheduled run's new-candidate diff as JSON text (screen.Diff); "" for a manual or failed run
 	// Request is an on-demand run's own parameters as JSON text (named symbols, cash given,
 	// single-asset funds included); "" for a run of the screen as configured. Written only when set,
 	// so a record without one reads as it always did.
 	Request string
+	// Failure is why a run is recorded as failed (every quote from another session, say); "" for a
+	// good run. A failed run is stored for the record but is never the latest run or a diff baseline.
+	// Written only when set, so a record without one reads as it always did.
+	Failure string
 
 	Candidates    int64
 	CandidatesSHA string
@@ -146,13 +150,16 @@ func (r ScreenRun) doc() (Doc, error) {
 	if r.Request != "" {
 		d["request"] = r.Request
 	}
+	if r.Failure != "" {
+		d["failure"] = r.Failure
+	}
 	return d, nil
 }
 
 var screenRunFields = map[string]bool{"screen": true, "trigger": true, "config_sha256": true, "rules_sha256": true,
 	"book_sha256": true, "accounts_sha256": true, "tool_commit": true, "snapshot_id": true, "as_of": true,
 	"started_at": true, "finished_at": true, "truncated": true, "inputs": true, "diff": true, "candidates": true,
-	"candidates_sha256": true, "request": true}
+	"candidates_sha256": true, "request": true, "failure": true}
 
 func parseScreenRun(it Item) (ScreenRun, error) {
 	for k := range it.Doc {
@@ -183,6 +190,14 @@ func parseScreenRun(it Item) (ScreenRun, error) {
 	if _, ok := it.Doc["request"]; ok {
 		if r.Request, err = str(it.Doc, "request"); err != nil {
 			return r, err
+		}
+	}
+	if _, ok := it.Doc["failure"]; ok {
+		if r.Failure, err = str(it.Doc, "failure"); err != nil {
+			return r, err
+		}
+		if r.Failure == "" {
+			return r, fmt.Errorf("field failure: empty; a failed run needs its reason")
 		}
 	}
 	in, err := str(it.Doc, "inputs")
@@ -226,6 +241,9 @@ func checkScreenRun(r ScreenRun, cands []ScreenCandidate, stored func(string) bo
 	}
 	if r.Request != "" && !json.Valid([]byte(r.Request)) {
 		return fmt.Errorf("request is not JSON")
+	}
+	if r.Failure != "" && r.Diff != "" {
+		return fmt.Errorf("a failed run carries no diff")
 	}
 	names := map[string]bool{}
 	for _, in := range r.Inputs {

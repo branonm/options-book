@@ -51,6 +51,7 @@ import (
 	"github.com/branonm/options-book/internal/cred"
 	"github.com/branonm/options-book/internal/embed"
 	"github.com/branonm/options-book/internal/gauth"
+	"github.com/branonm/options-book/internal/gcsread"
 	"github.com/branonm/options-book/internal/obmcp"
 	"github.com/branonm/options-book/internal/rag"
 	"github.com/branonm/options-book/internal/rules"
@@ -152,7 +153,7 @@ func newDepsConfig(sc storeConfig, ttl time.Duration) (*obmcp.Deps, error) {
 	var reload obmcp.ReloadFunc
 	if sc.ConfigBucket != "" {
 		var objs objectStore
-		if objs, err = newGCSObjects(context.Background(), sc.ConfigBucket); err == nil {
+		if objs, err = gcsread.New(context.Background(), sc.ConfigBucket); err == nil {
 			cs, err = bucketConfig(context.Background(), objs, sc.ConfigBucket)
 			reload = bucketReloader(objs, sc.ConfigBucket)
 		}

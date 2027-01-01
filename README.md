@@ -129,7 +129,7 @@ allowlist and the scanner's `preview_scan`), stores every response and the run p
 run, and prints the report. Optional `cash` per account replaces the buying power read from Robinhood,
 and `include_single_asset` shows single-asset funds; both are stored with the run, so it replays exactly.
 `screen_results` prints a stored run, the latest of a screen or one by id, and `ob screen show` prints
-the same bytes from the store. Full runs belong to `cmd/ob-screen` (and the schedule, step 4).
+the same bytes from the store. Full runs belong to `cmd/ob-screen`: the `options-book-screen` job runs the configured screen once a month, on or after the 4th Friday, and diffs it against the previous scheduled run (item 8, step 4).
 
 The **eval harness** (`ob eval`, `internal/eval`) measures whether a model quotes the book's figures faithfully.
 A case is a sealed snapshot and a task; its ground truth is what the tools return for that snapshot, so a

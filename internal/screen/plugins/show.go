@@ -62,8 +62,8 @@ func Results(ctx context.Context, w io.Writer, db store.DB, src *store.Source, b
 		if err != nil {
 			return err
 		}
-		for _, x := range runs { // oldest first: the last match is the latest
-			if x.Screen == screenName {
+		for _, x := range runs { // oldest first: the last match is the latest; a failed run is never the latest
+			if x.Screen == screenName && x.Failure == "" {
 				run, cands = x, all[x.ID]
 			}
 		}
@@ -103,6 +103,7 @@ type runJSON struct {
 	Truncated     bool                     `json:"truncated"`
 	Inputs        []store.ScreenInput      `json:"inputs"`
 	Diff          json.RawMessage          `json:"diff,omitempty"`
+	Failure       string                   `json:"failure,omitempty"`
 	CandidatesSHA string                   `json:"candidates_sha256"`
 	Candidates    []screen.CandidateResult `json:"candidates"`
 	Concentration []capJSON                `json:"concentration"`
@@ -129,6 +130,7 @@ func writeJSON(w io.Writer, run store.ScreenRun, stored []store.ScreenCandidate,
 	if run.Diff != "" {
 		out.Diff = json.RawMessage(run.Diff)
 	}
+	out.Failure = run.Failure
 	for _, c := range stored {
 		var r screen.CandidateResult
 		if err := json.Unmarshal([]byte(c.Result), &r); err != nil {

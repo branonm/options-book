@@ -61,6 +61,42 @@ func CapRows(bk *wheel.Book, r *rules.Rules) []CapRow {
 
 // RunAndRecord fetches a run's inputs, runs the screen over them and stores the run.
 func RunAndRecord(ctx context.Context, f *Fetcher, s *screen.Screen, env screen.Env, meta screen.Meta, now func() time.Time) (string, *screen.Result, error) {
+	return runAndRecord(ctx, f, s, env, meta, now, nil)
+}
+
+// RunScheduled is a scheduled run (item 8, step 4): RunAndRecord with the trigger set to scheduled, and,
+// before the record is written, two judgments on the result. If no contract judged has a quote from
+// the run's own session (screen.StaleQuotes), the run is recorded as failed, with the reason and no
+// diff; otherwise it carries its diff against the last complete scheduled run of the same screen
+// (screen.DiffAgainst). It returns the failure reason, "" for a good run.
+func RunScheduled(ctx context.Context, f *Fetcher, s *screen.Screen, env screen.Env, meta screen.Meta, now func() time.Time) (string, string, error) {
+	meta.Trigger = store.TriggerScheduled
+	id, _, err := runAndRecord(ctx, f, s, env, meta, now, func(res *screen.Result, m *screen.Meta) error {
+		if m.Failure = screen.StaleQuotes(res, env); m.Failure != "" {
+			return nil
+		}
+		runs, cands, err := store.ScreenRuns(ctx, f.DB)
+		if err != nil {
+			return err
+		}
+		base, ok := screen.Baseline(runs, s.Name)
+		nowRun := store.ScreenRun{ConfigSHA: s.SHA256, RulesSHA: m.RulesSHA, BookSHA: m.BookSHA, AccountsSHA: m.AccountsSHA}
+		d, err := screen.DiffAgainst(nowRun, res, base, cands[base.ID], ok)
+		if err != nil {
+			return err
+		}
+		m.Diff, err = d.Encode()
+		return err
+	})
+	if err != nil {
+		return "", "", err
+	}
+	run, _, err := store.ScreenRunByID(ctx, f.DB, id)
+	return id, run.Failure, err
+}
+
+func runAndRecord(ctx context.Context, f *Fetcher, s *screen.Screen, env screen.Env, meta screen.Meta, now func() time.Time,
+	settle func(*screen.Result, *screen.Meta) error) (string, *screen.Result, error) {
 	meta.StartedAt = now()
 	in, err := f.Fetch(ctx, s, env)
 	if err != nil {
@@ -69,6 +105,11 @@ func RunAndRecord(ctx context.Context, f *Fetcher, s *screen.Screen, env screen.
 	res, err := screen.Run(s, env, in)
 	if err != nil {
 		return "", nil, err
+	}
+	if settle != nil {
+		if err := settle(res, &meta); err != nil {
+			return "", nil, err
+		}
 	}
 	meta.FinishedAt = now()
 	id, err := screen.Record(ctx, f.DB, s, env, meta, in, res)
@@ -99,6 +140,9 @@ func Report(w io.Writer, run store.ScreenRun, stored []store.ScreenCandidate, ca
 		return err
 	} else if req != nil {
 		p("%s\n", requestLine(req))
+	}
+	if run.Failure != "" {
+		p("**This run failed and is not a complete run:** %s. It is never the latest run or a diff baseline.\n", run.Failure)
 	}
 	if run.Truncated {
 		p("**The universe was truncated:** a source matched more symbols than it returned.\n")
@@ -133,6 +177,9 @@ func Report(w io.Writer, run store.ScreenRun, stored []store.ScreenCandidate, ca
 	}
 	if n == 0 {
 		p("None.\n")
+	}
+	if err := diffSection(p, run); err != nil {
+		return err
 	}
 
 	p("\n## IV ÷ RV, held underlyings\n\n")
@@ -339,4 +386,44 @@ func requestLine(r *screen.Request) string {
 		s += fmt.Sprintf("; %s cash given as %s", a, format.USD(v))
 	}
 	return s + "."
+}
+
+// diffSection prints a scheduled run's new-candidate diff. A manual or failed run has none and
+// prints nothing, so their reports read as before.
+func diffSection(p func(string, ...any), run store.ScreenRun) error {
+	d, err := screen.ParseDiff(run.Diff)
+	if err != nil || d == nil {
+		return err
+	}
+	p("\n## New-candidate diff\n\n")
+	if d.Baseline == "" {
+		p("No earlier complete scheduled run of this screen, so nothing to compare against.\n")
+		return nil
+	}
+	p("Against scheduled run %s (as of %s).", d.Baseline, d.BaselineAsOf)
+	if len(d.ConfigChanged) > 0 {
+		p(" **The configuration changed in between:** %s, so a change below may come from the edit, not the market.", strings.Join(d.ConfigChanged, ", "))
+	} else {
+		p(" The configuration is unchanged.")
+	}
+	p("\n\n")
+	list := func(label string, xs []screen.SymbolMode) {
+		if len(xs) == 0 {
+			p("- %s: none\n", label)
+			return
+		}
+		var s []string
+		for _, x := range xs {
+			s = append(s, x.Symbol+" ("+x.Mode+")")
+		}
+		p("- %s: %s\n", label, strings.Join(s, ", "))
+	}
+	list("Newly passing", d.NewlyPassing)
+	list("No longer passing", d.NoLongerPassing)
+	if len(d.NewToUniverse) == 0 {
+		p("- New to the universe: none\n")
+	} else {
+		p("- New to the universe: %s\n", strings.Join(d.NewToUniverse, ", "))
+	}
+	return nil
 }
