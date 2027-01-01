@@ -1,10 +1,14 @@
 // Command ob-screen runs the underlying screener (item 8; P4: the job is its own binary, because cmd/ob
-// never contacts a broker). Step 2 gives it a manual run only; step 4 adds the schedule.
+// never contacts a broker).
 //
-//	ob-screen run --config DIR --screen NAME [--book ira-wheel] [--snapshot ID]
+//	ob-screen run (--config DIR | --config-bucket NAME) --screen NAME [--book ira-wheel] [--snapshot ID] [--scheduled]
 //
 // DIR holds the configuration in the config bucket's layout: config/accounts.json,
-// books/<book>/{book,rules}.json and screens/<name>/screen.json. The run pulls from Robinhood (read
+// books/<book>/{book,rules}.json and screens/<name>/screen.json; --config-bucket (default
+// $CONFIG_BUCKET) reads the bucket itself, read-only. --scheduled is the options-book-screen job
+// (step 4): it runs only on or after the month's 4th Friday and once a month, records a run whose
+// quotes are all from another session as failed (exit 1), and diffs a good run against the last
+// complete scheduled run of the screen. The run pulls from Robinhood (read
 // only: the allowlist and the scanner path), stores every response and the run in the store, and prints
 // the report read back from what was stored. It places no order.
 //
@@ -23,10 +27,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/branonm/options-book/internal/config"
 	"github.com/branonm/options-book/internal/cred"
+	"github.com/branonm/options-book/internal/gcsread"
 	"github.com/branonm/options-book/internal/layout"
 	"github.com/branonm/options-book/internal/rhmcp"
 	"github.com/branonm/options-book/internal/rules"
@@ -41,6 +47,9 @@ var commit string
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Getenv, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "ob-screen:", err)
+		if errors.Is(err, errRunFailed) {
+			os.Exit(1)
+		}
 		os.Exit(2)
 	}
 }
@@ -53,8 +62,29 @@ type loaded struct {
 	rulesSHA, bookSHA, acctsSHA string
 }
 
-func load(dir, bookName, screenName string) (*loaded, error) {
-	read := func(rel string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))) }
+// dirReader reads the configuration from a directory in the config bucket's layout.
+func dirReader(dir string) func(string) ([]byte, error) {
+	return func(rel string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))) }
+}
+
+// bucketReader reads it from the config bucket itself, read-only, as ob-mcp does; each object read
+// is noted by name and generation in *read, for the log.
+func bucketReader(ctx context.Context, bucket string, read *[]string) (func(string) ([]byte, error), error) {
+	b, err := gcsread.New(ctx, bucket)
+	if err != nil {
+		return nil, err
+	}
+	return func(rel string) ([]byte, error) {
+		body, gen, err := b.Read(ctx, rel)
+		if err != nil {
+			return nil, fmt.Errorf("config bucket %s: %s: %w", bucket, rel, err)
+		}
+		*read = append(*read, fmt.Sprintf("%s#%d", rel, gen))
+		return body, nil
+	}, nil
+}
+
+func load(read func(string) ([]byte, error), bookName, screenName string) (*loaded, error) {
 	ab, err := read(layout.AccountsConfig)
 	if err != nil {
 		return nil, err
@@ -95,27 +125,50 @@ func load(dir, bookName, screenName string) (*loaded, error) {
 
 func run(ctx context.Context, args []string, get func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "run" {
-		return errors.New("usage: ob-screen run --config DIR --screen NAME [--book ira-wheel] [--snapshot ID]")
+		return errors.New(usage)
 	}
 	fl := flag.NewFlagSet("run", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	dir := fl.String("config", "", "a directory in the config bucket's layout")
+	bucket := fl.String("config-bucket", get("CONFIG_BUCKET"), "the config bucket itself (default $CONFIG_BUCKET); instead of --config")
 	name := fl.String("screen", "", "the screen to run: screens/<name>/screen.json")
 	bookName := fl.String("book", layout.DefaultBook, "the book whose holdings, rules and accounts the screen uses")
 	snapID := fl.String("snapshot", "", "the snapshot for held symbols and cap shares; default the latest sealed")
+	scheduled := fl.Bool("scheduled", false, "a scheduled run: only on or after the month's 4th Friday and once a month; diffed against the last one")
 	if err := fl.Parse(args[1:]); err != nil {
 		return err
 	}
-	if *dir == "" || *name == "" {
-		return errors.New("--config and --screen are required")
+	if *name == "" || (*dir == "") == (*bucket == "") {
+		return errors.New("--screen and exactly one of --config and --config-bucket are required\n" + usage)
 	}
-	cfg, err := load(*dir, *bookName, *name)
+	var err error
+	read, origin := dirReader(*dir), "directory "+*dir
+	var objs []string
+	if *bucket != "" {
+		if read, err = bucketReader(ctx, *bucket, &objs); err != nil {
+			return err
+		}
+	}
+	cfg, err := load(read, *bookName, *name)
 	if err != nil {
 		return err
+	}
+	if *bucket != "" {
+		origin = "bucket " + *bucket + " (" + strings.Join(objs, ", ") + ")"
 	}
 	db, spec, err := openStore(ctx, get)
 	if err != nil {
 		return err
+	}
+	if *scheduled {
+		runs, _, err := store.ScreenRuns(ctx, db)
+		if err != nil {
+			return err
+		}
+		if ok, why := due(time.Now(), cfg.rules, runs, cfg.screen.Name); !ok {
+			fmt.Fprintf(stderr, "ob-screen: scheduled run of %s not due: %s\n", cfg.screen.Name, why)
+			return nil
+		}
 	}
 	if *snapID == "" {
 		if *snapID, _, err = store.LatestSealed(ctx, db); err != nil {
@@ -140,8 +193,13 @@ func run(ctx context.Context, args []string, get func(string) string, stdout, st
 	env := screen.Env{Now: now(), Rules: cfg.rules, Held: heldList}
 	meta := screen.Meta{Trigger: store.TriggerManual, RulesSHA: cfg.rulesSHA, BookSHA: cfg.bookSHA, AccountsSHA: cfg.acctsSHA,
 		Commit: buildCommit(), SnapshotID: *snapID}
-	fmt.Fprintf(stderr, "ob-screen %s: screen %s, book %s, snapshot %s, store %s; %d held symbols\n", meta.Commit, cfg.screen.Name, cfg.book.Name, *snapID, spec, len(heldList))
-	id, _, err := plugins.RunAndRecord(ctx, f, cfg.screen, env, meta, now)
+	fmt.Fprintf(stderr, "ob-screen %s: screen %s, book %s, snapshot %s, store %s, config %s; %d held symbols\n", meta.Commit, cfg.screen.Name, cfg.book.Name, *snapID, spec, origin, len(heldList))
+	var id, failure string
+	if *scheduled {
+		id, failure, err = plugins.RunScheduled(ctx, f, cfg.screen, env, meta, now)
+	} else {
+		id, _, err = plugins.RunAndRecord(ctx, f, cfg.screen, env, meta, now)
+	}
 	if err != nil {
 		return err
 	}
@@ -149,7 +207,55 @@ func run(ctx context.Context, args []string, get func(string) string, stdout, st
 	if err != nil {
 		return err
 	}
-	return plugins.Report(stdout, runRec, cands, caps)
+	if err := plugins.Report(stdout, runRec, cands, caps); err != nil {
+		return err
+	}
+	if failure != "" {
+		return fmt.Errorf("%w: run %s: %s", errRunFailed, id, failure)
+	}
+	return nil
+}
+
+const usage = "usage: ob-screen run (--config DIR | --config-bucket NAME) --screen NAME [--book ira-wheel] [--snapshot ID] [--scheduled]"
+
+// errRunFailed is a scheduled run that was stored as failed; the job exits 1, so the execution
+// shows as failed, and the next weekday's trigger tries again.
+var errRunFailed = errors.New("the scheduled run was recorded as failed")
+
+// FourthFriday is the month's 4th Friday in loc, the Part D screening day.
+func FourthFriday(year int, month time.Month, loc *time.Location) time.Time {
+	d := time.Date(year, month, 1, 0, 0, 0, 0, loc)
+	for d.Weekday() != time.Friday {
+		d = d.AddDate(0, 0, 1)
+	}
+	return d.AddDate(0, 0, 21)
+}
+
+// due says whether a scheduled run of screenName should run at now. The trigger fires every weekday,
+// because a cron schedule can't say "4th Friday": the run goes ahead only on or after the month's 4th
+// Friday (in the rules' quote-window time zone) and only while no complete scheduled run of the screen
+// has an as-of in this month. A failed run doesn't count, so a holiday or an outage is retried the next
+// weekday.
+func due(now time.Time, r *rules.Rules, runs []store.ScreenRun, screenName string) (bool, string) {
+	loc, err := time.LoadLocation(r.QuoteWindow.Timezone)
+	if err != nil {
+		return false, fmt.Sprintf("the quote window's time zone %q: %v", r.QuoteWindow.Timezone, err)
+	}
+	local := now.In(loc)
+	ff := FourthFriday(local.Year(), local.Month(), loc)
+	if local.Before(ff) {
+		return false, fmt.Sprintf("the 4th Friday is %s", ff.Format("2006-01-02"))
+	}
+	month := local.Format("2006-01")
+	for _, x := range runs {
+		if x.Screen != screenName || x.Trigger != store.TriggerScheduled || x.Failure != "" {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339, x.AsOf); err == nil && at.In(loc).Format("2006-01") == month {
+			return false, fmt.Sprintf("run %s already completed this month", x.ID)
+		}
+	}
+	return true, ""
 }
 
 func openStore(ctx context.Context, get func(string) string) (store.DB, string, error) {

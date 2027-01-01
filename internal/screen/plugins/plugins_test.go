@@ -293,3 +293,107 @@ func TestNoStrikeInBandNamesItPlainly(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 }
+
+// Scheduled runs (item 8, step 4): the first has nothing to diff against; the next diffs against it,
+// not against a manual run in between; a run whose every quote is from another session is stored as
+// failed, with no diff, and is never the latest run or a baseline. verify passes over all of it.
+func TestRunScheduled(t *testing.T) {
+	ctx := context.Background()
+	db := store.NewMem()
+	rh := &fakeRH{}
+	f := &Fetcher{C: rh, Scanner: rh.Call, DB: db,
+		Accounts: []config.Account{{Name: "roth", Last4: "1111"}, {Name: "trad", Last4: "2222"}}}
+	s := syntheticScreen(t)
+	sched := func(fetchAt, asOf time.Time) (string, string, store.ScreenRun) {
+		t.Helper()
+		rh.now = fetchAt
+		env := screen.Env{Now: asOf, Rules: syntheticRules(t), Held: []string{"DDD"}}
+		id, failure, err := RunScheduled(ctx, f, s, env, screen.Meta{Trigger: store.TriggerManual, Commit: "test", RulesSHA: "r1"}, func() time.Time { return asOf })
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, _, err := store.ScreenRunByID(ctx, db, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, failure, run
+	}
+
+	first, failure, r1 := sched(runAt, runAt)
+	if failure != "" || r1.Trigger != store.TriggerScheduled || r1.Failure != "" {
+		t.Fatalf("first scheduled run: failure %q, %+v", failure, r1)
+	}
+	d1, err := screen.ParseDiff(r1.Diff)
+	if err != nil || d1 == nil || d1.Baseline != "" || len(d1.NewlyPassing) != 0 {
+		t.Fatalf("first run's diff: %+v %v", d1, err)
+	}
+
+	// A manual run in between is never the baseline.
+	rh.now = runAt.Add(time.Hour)
+	if _, _, err := RunAndRecord(ctx, f, s, screen.Env{Now: rh.now, Rules: syntheticRules(t), Held: []string{"DDD"}},
+		screen.Meta{Trigger: store.TriggerManual, Commit: "test"}, func() time.Time { return rh.now }); err != nil {
+		t.Fatal(err)
+	}
+
+	// Every quote from Friday's session, judged on Monday (as on an exchange holiday): failed.
+	_, failure, rf := sched(runAt.AddDate(0, 0, -3), runAt.Add(2*time.Hour))
+	if !strings.Contains(failure, "from another session (newest 2026-12-18), not the 2026-12-21 session") || rf.Failure != failure || rf.Diff != "" {
+		t.Fatalf("stale run: failure %q, record %+v", failure, rf)
+	}
+
+	_, failure, r3 := sched(runAt.Add(3*time.Hour), runAt.Add(3*time.Hour))
+	d3, err := screen.ParseDiff(r3.Diff)
+	if failure != "" || err != nil || d3 == nil || d3.Baseline != first || len(d3.ConfigChanged) != 0 ||
+		len(d3.NewlyPassing)+len(d3.NoLongerPassing)+len(d3.NewToUniverse) != 0 {
+		t.Fatalf("second good run: failure %q, diff %+v %v", failure, d3, err)
+	}
+
+	// The report prints the diff for a scheduled run, the failure for a failed one, and neither for a manual one.
+	var out bytes.Buffer
+	if err := Report(&out, r3, nil, nil); err != nil || !strings.Contains(out.String(), "## New-candidate diff\n\nAgainst scheduled run "+first) ||
+		!strings.Contains(out.String(), "The configuration is unchanged.") || !strings.Contains(out.String(), "- Newly passing: none") {
+		t.Errorf("scheduled report: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := Report(&out, rf, nil, nil); err != nil || !strings.Contains(out.String(), "**This run failed and is not a complete run:**") || strings.Contains(out.String(), "New-candidate diff") {
+		t.Errorf("failed report: %v\n%s", err, out.String())
+	}
+
+	// The latest run of the screen is the last good one, never the failed one.
+	runs, _, err := store.ScreenRuns(ctx, db)
+	if err != nil || len(runs) != 4 {
+		t.Fatalf("%d runs: %v", len(runs), err)
+	}
+	if b, ok := screen.Baseline(runs, s.Name); !ok || b.ID != r3.ID {
+		t.Errorf("baseline %s, want %s", b.ID, r3.ID)
+	}
+	if _, err := store.Verify(ctx, db); err != nil {
+		t.Errorf("verify: %v", err)
+	}
+}
+
+// The diff itself, on hand-made results: a symbol that starts passing, one that stops, one new to the
+// universe, and a changed rules.json named.
+func TestDiffAgainst(t *testing.T) {
+	cand := func(sym string, st screen.Status) screen.CandidateResult {
+		return screen.CandidateResult{Candidate: screen.Candidate{Symbol: sym}, Modes: []screen.ModeResult{{Mode: ModeCoveredCall, Status: st}}}
+	}
+	var stored []store.ScreenCandidate
+	for i, c := range []screen.CandidateResult{cand("AAA", screen.Pass), cand("BBB", screen.Pass), cand("DDD", screen.Fail)} {
+		text, _ := c.Encode()
+		stored = append(stored, store.ScreenCandidate{Seq: int64(i + 1), Symbol: c.Symbol, Result: text})
+	}
+	base := store.ScreenRun{ID: "base", AsOf: "2026-11-27T16:00:00Z", ConfigSHA: "s", RulesSHA: "r1", BookSHA: "b", AccountsSHA: "a"}
+	now := store.ScreenRun{ConfigSHA: "s", RulesSHA: "r2", BookSHA: "b", AccountsSHA: "a"}
+	res := &screen.Result{Candidates: []screen.CandidateResult{cand("AAA", screen.Pass), cand("BBB", screen.CannotVerify), cand("CCC", screen.Pass), cand("DDD", screen.Pass)}}
+	d, err := screen.DiffAgainst(now, res, base, stored, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"baseline":"base","baseline_as_of":"2026-11-27T16:00:00Z","config_changed":["rules.json"],` +
+		`"newly_passing":[{"symbol":"CCC","mode":"covered_call"},{"symbol":"DDD","mode":"covered_call"}],` +
+		`"no_longer_passing":[{"symbol":"BBB","mode":"covered_call"}],"new_to_universe":["CCC"]}`
+	if got, _ := d.Encode(); got != want {
+		t.Errorf("diff\n got %s\nwant %s", got, want)
+	}
+}

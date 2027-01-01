@@ -8,12 +8,13 @@ import (
 	"testing"
 )
 
-// Every directory of this module that the image's binaries (ob-mcp, and ob for the refresh job) import
+// Every directory of this module that the image's binaries (ob-mcp; ob for the refresh job; ob-screen for the
+// screen job) import
 // must be uploaded (.gcloudignore's allow-list) and copied into the build (the Dockerfile). The
 // step 3 release added a root package, screens, to neither, and the Cloud Build failed (2026-12-30).
 func TestImageHasEveryPackageItBuilds(t *testing.T) {
 	root := filepath.Join("..", "..")
-	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", "../ob-mcp", "../ob").Output()
+	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", "../ob-mcp", "../ob", "../ob-screen").Output()
 	if err != nil {
 		t.Skipf("go list: %v", err)
 	}

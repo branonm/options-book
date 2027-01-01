@@ -19,7 +19,8 @@ type Meta struct {
 	SnapshotID  string
 	StartedAt   time.Time
 	FinishedAt  time.Time
-	Diff        string // JSON text; "" until step 4
+	Diff        string // JSON text (Diff.Encode); "" for a manual or failed run
+	Failure     string // why the run failed; "" for a good run
 }
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
@@ -34,7 +35,7 @@ func Record(ctx context.Context, db store.DB, s *Screen, env Env, meta Meta, in 
 	r := store.ScreenRun{Screen: s.Name, Trigger: meta.Trigger, ConfigSHA: s.SHA256, RulesSHA: meta.RulesSHA,
 		BookSHA: meta.BookSHA, AccountsSHA: meta.AccountsSHA, Commit: meta.Commit, SnapshotID: meta.SnapshotID,
 		AsOf: stamp(env.Now), StartedAt: stamp(meta.StartedAt), FinishedAt: stamp(meta.FinishedAt),
-		Truncated: res.Truncated, Diff: meta.Diff}
+		Truncated: res.Truncated, Diff: meta.Diff, Failure: meta.Failure}
 	var err error
 	if r.Request, err = env.Request.Encode(); err != nil {
 		return "", err

@@ -2,15 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"sort"
 	"strings"
-
-	"golang.org/x/oauth2/google"
 
 	"github.com/branonm/options-book/books"
 	configfiles "github.com/branonm/options-book/config"
@@ -123,90 +117,4 @@ func bucketConfig(ctx context.Context, objs objectStore, bucket string) (*config
 	sort.Strings(gens)
 	cs.Origin = "bucket " + bucket + " (" + strings.Join(gens, ", ") + ")"
 	return cs, nil
-}
-
-// gcsObjects is objectStore over the Cloud Storage JSON API, read-only, using
-// the service's default credentials.
-type gcsObjects struct {
-	bucket string
-	c      *http.Client
-}
-
-func newGCSObjects(ctx context.Context, bucket string) (*gcsObjects, error) {
-	c, err := google.DefaultClient(ctx, "https://www.googleapis.com/auth/devstorage.read_only")
-	if err != nil {
-		return nil, err
-	}
-	return &gcsObjects{bucket: bucket, c: c}, nil
-}
-
-func (g *gcsObjects) get(ctx context.Context, u string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := g.c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("storage: %s", resp.Status)
-	}
-	return b, nil
-}
-
-func (g *gcsObjects) List(ctx context.Context, prefix string) ([]string, error) {
-	var out []string
-	token := ""
-	for {
-		u := "https://storage.googleapis.com/storage/v1/b/" + url.PathEscape(g.bucket) + "/o?fields=items(name),nextPageToken&prefix=" + url.QueryEscape(prefix)
-		if token != "" {
-			u += "&pageToken=" + url.QueryEscape(token)
-		}
-		b, err := g.get(ctx, u)
-		if err != nil {
-			return nil, err
-		}
-		var page struct {
-			Items         []struct{ Name string }
-			NextPageToken string
-		}
-		if err := json.Unmarshal(b, &page); err != nil {
-			return nil, err
-		}
-		for _, it := range page.Items {
-			out = append(out, it.Name)
-		}
-		if page.NextPageToken == "" {
-			return out, nil
-		}
-		token = page.NextPageToken
-	}
-}
-
-func (g *gcsObjects) Read(ctx context.Context, name string) ([]byte, int64, error) {
-	base := "https://storage.googleapis.com/storage/v1/b/" + url.PathEscape(g.bucket) + "/o/" + url.PathEscape(name)
-	meta, err := g.get(ctx, base+"?fields=generation")
-	if err != nil {
-		return nil, 0, err
-	}
-	var m struct {
-		Generation json.Number
-	}
-	if err := json.Unmarshal(meta, &m); err != nil {
-		return nil, 0, err
-	}
-	gen, err := m.Generation.Int64()
-	if err != nil {
-		return nil, 0, err
-	}
-	// Pin the read to the generation just reported, so the bytes and the
-	// recorded number cannot disagree.
-	b, err := g.get(ctx, fmt.Sprintf("%s?alt=media&generation=%d", base, gen))
-	return b, gen, err
 }
